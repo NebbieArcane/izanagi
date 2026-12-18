@@ -2,14 +2,18 @@
 
 #include "eleutheria/catalog.hpp"
 #include "eleutheria/types.hpp"
+#include "eleutheria/world.hpp"
 #include "eleutheria/workspace_index.hpp"
 
 #include <QString>
 #include <QWidget>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
+class QLabel;
 class QListWidget;
+class QListWidgetItem;
 class QTabWidget;
 class QToolBar;
 class RoomEditor;
@@ -17,6 +21,8 @@ class MobEditor;
 class ObjEditor;
 class ZoneEditor;
 class SpeEditor;
+class ShopEditor;
+class MudColorTextEdit;
 
 // Pannello che contiene UNA area aperta: schede Stanze/Mob/Oggetti/Zone/Special,
 // la sua barra comandi e tutta la logica di modifica/salvataggio di quell'area.
@@ -47,10 +53,22 @@ class AreaPanel : public QWidget {
   void addObj();
   void deleteCurrent();
   void applyCurrentEditor();
+  void addShop();
   // Chiede se salvare le modifiche; false = l'utente ha annullato.
   bool maybeSave();
 
   QString countsText() const;
+
+  // Strumenti (menu Strumenti della finestra principale)
+  /** Allinea le descrizioni delle uscite al nome della stanza di destinazione (solo area). */
+  void alignExitDescriptions();
+  /** Rigenera le note "*!" dei reset .zon dai nomi correnti di mob/oggetti/stanze. */
+  void syncZoneResetComments();
+  /** Normalizza in ASCII tutti i testi della stanza selezionata. */
+  void normalizeCurrentRoomAscii();
+
+  /** Campo testo MUD con focus (per inserire codici colore). */
+  MudColorTextEdit* focusedMudField() const;
 
   /** Scrive un'uscita (es. di ritorno da un'altra area) in una stanza di questa area. */
   bool applyExternalExit(std::int64_t room, int dir, const eleutheria::Exit& exit, int state);
@@ -72,6 +90,16 @@ class AreaPanel : public QWidget {
   void onObjSelected();
   void onZoneSelected();
   void onSpeEdited();
+  void onShopEdited();
+  bool selectShopByKeeper(std::int64_t keeper);
+  void reloadSelectedEditors();
+  void showValidation(const eleutheria::ValidationReport& report);
+  void onValidationIssueActivated(QListWidgetItem* item);
+  void navigateToIssue(const eleutheria::ValidationIssue& issue);
+  bool selectRoomByVnum(std::int64_t vnum);
+  bool selectMobByVnum(std::int64_t vnum);
+  bool selectObjByVnum(std::int64_t vnum);
+  bool selectZoneByNum(int zone_num);
 
   const eleutheria::Catalog& catalog_;
   eleutheria::Area area_;
@@ -86,11 +114,16 @@ class AreaPanel : public QWidget {
   QListWidget* mob_list_ = nullptr;
   QListWidget* obj_list_ = nullptr;
   QListWidget* zone_list_ = nullptr;
+  QWidget* validation_tab_ = nullptr;
+  QLabel* validation_summary_ = nullptr;
+  QListWidget* validation_list_ = nullptr;
+  std::vector<eleutheria::ValidationIssue> validation_issues_;
   RoomEditor* room_editor_ = nullptr;
   MobEditor* mob_editor_ = nullptr;
   ObjEditor* obj_editor_ = nullptr;
   ZoneEditor* zone_editor_ = nullptr;
   SpeEditor* spe_editor_ = nullptr;
+  ShopEditor* shop_editor_ = nullptr;
 
   std::optional<std::int64_t> current_room_;
   std::optional<std::int64_t> current_mob_;

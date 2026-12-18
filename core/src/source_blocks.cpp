@@ -1,6 +1,7 @@
 #include "eleutheria/source_blocks.hpp"
 
 #include "eleutheria/token_io.hpp"
+#include "eleutheria/wld_format.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -10,9 +11,6 @@
 
 namespace eleutheria {
 namespace {
-
-// Deve restare allineato a area_io.cpp (TELE_COUNT Nebbie = bit 1 → valore 2).
-constexpr std::int64_t kTeleCountBit = 2;
 
 bool is_line_start_hash(const std::string& content, std::size_t index) {
   if(index >= content.size() || content[index] != '#') {
@@ -114,26 +112,7 @@ std::string format_room_block(const Room& room) {
   out << '#' << room.vnum << '\n';
   write_tilde_string(out, room.name);
   write_tilde_block(out, room.description);
-  out << room.zone_hint << ' '
-      << format_flag_bits_for_file(static_cast<std::uint64_t>(room.room_flags), room.room_flags_token)
-      << ' ';
-  if(room.has_teleport) {
-    out << "-1 " << room.tele_time << ' ' << room.tele_targ << ' '
-        << format_flag_bits_for_file(static_cast<std::uint64_t>(room.tele_mask), room.tele_mask_token);
-    if(room.tele_mask & kTeleCountBit) {
-      out << ' ' << room.tele_cnt;
-    }
-    out << ' ' << room.sector_type;
-  } else {
-    out << room.sector_type;
-  }
-  if(room.has_river) {
-    out << ' ' << room.river_speed << ' ' << room.river_dir;
-  }
-  if(room.has_tunnel_limit) {
-    out << ' ' << room.moblim;
-  }
-  out << " \n";
+  write_room_flags_line(out, room);
   for(int d = 0; d < kMaxExits; ++d) {
     const Exit& ex = room.exits[static_cast<std::size_t>(d)];
     if(!ex.present) {
@@ -142,12 +121,7 @@ std::string format_room_block(const Room& room) {
     out << 'D' << d << '\n';
     write_tilde_block(out, ex.general_description);
     write_tilde_string(out, ex.keyword);
-    out << format_flag_bits_for_file(static_cast<std::uint64_t>(ex.exit_info), ex.exit_info_token)
-        << ' ' << ex.key << ' ' << ex.to_room;
-    if(ex.has_open_cmd) {
-      out << ' ' << ex.open_cmd;
-    }
-    out << '\n';
+    write_exit_data_line(out, ex);
   }
   for(const auto& ed : room.extras) {
     out << "E\n";
@@ -229,7 +203,7 @@ std::string format_object_block(const GameObject& obj) {
   for(const auto& ed : obj.extras) {
     out << "E\n";
     write_tilde_string(out, ed.keywords);
-    write_tilde_block(out, ed.description);
+    write_tilde_paragraph(out, ed.description);
   }
   for(const auto& aff : obj.affects) {
     out << "A\n" << aff.location << ' ' << aff.modifier << '\n';

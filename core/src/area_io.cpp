@@ -2,6 +2,7 @@
 
 #include "eleutheria/source_blocks.hpp"
 #include "eleutheria/token_io.hpp"
+#include "eleutheria/wld_format.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -56,6 +57,8 @@ Room parse_one_room_v2(TokenReader& r, std::int64_t vnum, std::vector<std::strin
   room.name = r.read_tilde_string();
   room.description = r.read_tilde_string();
 
+  r.skip_ws();
+  room.flags_line_raw = r.peek_raw_line();
   room.zone_hint = r.read_number();
   room.room_flags = r.read_flag(&room.room_flags_token);
   std::int64_t sector = r.read_number();
@@ -124,6 +127,8 @@ Room parse_one_room_v2(TokenReader& r, std::int64_t vnum, std::vector<std::strin
       ex.present = true;
       ex.general_description = r.read_tilde_string();
       ex.keyword = r.read_tilde_string();
+      r.skip_ws();
+      ex.data_line_raw = r.peek_raw_line();
       ex.exit_info = r.read_flag(&ex.exit_info_token);
       ex.key = r.read_number();
       ex.to_room = r.read_number();
@@ -697,28 +702,7 @@ std::string serialize_rooms(const std::map<std::int64_t, Room>& rooms) {
     out << '#' << vnum << '\n';
     write_tilde_string(out, room.name);
     write_tilde_block(out, room.description);
-    out << room.zone_hint << ' '
-        << format_flag_bits_for_file(static_cast<std::uint64_t>(room.room_flags),
-                                     room.room_flags_token)
-        << ' ';
-    if(room.has_teleport) {
-      out << "-1 " << room.tele_time << ' ' << room.tele_targ << ' '
-          << format_flag_bits_for_file(static_cast<std::uint64_t>(room.tele_mask),
-                                       room.tele_mask_token);
-      if(room.tele_mask & kTeleCount) {
-        out << ' ' << room.tele_cnt;
-      }
-      out << ' ' << room.sector_type;
-    } else {
-      out << room.sector_type;
-    }
-    if(room.has_river) {
-      out << ' ' << room.river_speed << ' ' << room.river_dir;
-    }
-    if(room.has_tunnel_limit) {
-      out << ' ' << room.moblim;
-    }
-    out << " \n";
+    write_room_flags_line(out, room);
     for(int d = 0; d < kMaxExits; ++d) {
       const Exit& ex = room.exits[static_cast<std::size_t>(d)];
       if(!ex.present) {
@@ -727,13 +711,7 @@ std::string serialize_rooms(const std::map<std::int64_t, Room>& rooms) {
       out << 'D' << d << '\n';
       write_tilde_block(out, ex.general_description);
       write_tilde_string(out, ex.keyword);
-      out << format_flag_bits_for_file(static_cast<std::uint64_t>(ex.exit_info),
-                                       ex.exit_info_token)
-          << ' ' << ex.key << ' ' << ex.to_room;
-      if(ex.has_open_cmd) {
-        out << ' ' << ex.open_cmd;
-      }
-      out << '\n';
+      write_exit_data_line(out, ex);
     }
     for(const auto& ed : room.extras) {
       out << "E\n";
@@ -827,7 +805,7 @@ std::string serialize_objects(const std::map<std::int64_t, GameObject>& objects)
     for(const auto& ed : obj.extras) {
       out << "E\n";
       write_tilde_string(out, ed.keywords);
-      write_tilde_block(out, ed.description);
+      write_tilde_paragraph(out, ed.description);
     }
     for(const auto& aff : obj.affects) {
       out << "A\n" << aff.location << ' ' << aff.modifier << '\n';
@@ -1047,6 +1025,7 @@ LoadResult load_area(const std::filesystem::path& path) {
     parse_zones_file(t, &result.area.zones, &result.warnings);
   });
   load_if(".shp", [&](const std::string& t) {
+    result.area.had_shp_file = true;
     parse_shops_file(t, &result.area.shops, &result.warnings);
   });
   {
@@ -1151,11 +1130,14 @@ void save_area(Area& area, const std::filesystem::path& base_path) {
                              serialize_zones(area.zones));
   }
 
-  if(!area.shops.empty()) {
+  // Riscrivi .shp/.spe solo se dirty: altrimenti il round-trip resta byte-identico.
+  if(area.shops_dirty) {
     write_file(base_path.string() + ".shp", serialize_shops(area.shops));
+    area.had_shp_file = true;
+    area.shops_dirty = false;
   }
 
-  if(area.had_spe_file || !area.specials.empty() || area.specials_dirty) {
+  if(area.specials_dirty) {
     write_file(base_path.string() + ".spe", serialize_specials(area.specials));
     area.had_spe_file = true;
     area.specials_dirty = false;

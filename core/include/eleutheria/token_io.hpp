@@ -36,6 +36,8 @@ class TokenReader {
   std::string read_word();
   // Diku tilde-string (fread_string)
   std::string read_tilde_string();
+  /** Contenuto grezzo dalla posizione corrente fino a fine riga (senza consumare). */
+  std::string peek_raw_line() const;
 
   // Dice NdS+B
   void read_dice(std::int64_t* n, std::int64_t* s, std::int64_t* b);
@@ -56,5 +58,7 @@ std::string format_signed(std::int64_t value);
 void write_tilde_string(std::ostream& out, std::string_view value);
 /** Come write_tilde_string ma per testi multiriga: garantisce "testo\n~". */
 void write_tilde_block(std::ostream& out, std::string_view value);
+/** Monolinea: "testo~"; multiriga: come write_tilde_block. */
+void write_tilde_paragraph(std::ostream& out, std::string_view value);
 
 }  // namespace eleutheria

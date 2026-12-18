@@ -1,5 +1,7 @@
 #include "app_theme.hpp"
 
+#include "app_i18n.hpp"
+
 #include <QApplication>
 #include <QColor>
 #include <QPalette>
@@ -208,12 +210,12 @@ QString theme_to_key(AppTheme theme) {
 QString theme_label(AppTheme theme) {
   switch(theme) {
     case AppTheme::Light:
-      return QStringLiteral("Chiaro");
+      return appTr("menu.theme_light");
     case AppTheme::ClassicGray:
-      return QStringLiteral("Grigio anni '90");
+      return appTr("menu.theme_classic");
     case AppTheme::Dark:
     default:
-      return QStringLiteral("Scuro");
+      return appTr("menu.theme_dark");
   }
 }
 

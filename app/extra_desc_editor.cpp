@@ -1,6 +1,7 @@
 #include "extra_desc_editor.hpp"
 
 #include "line_limited_edit.hpp"
+#include "mud_color_widgets.hpp"
 
 #include <QAbstractItemView>
 #include <QDialogButtonBox>
@@ -82,7 +83,7 @@ ExtraDescDialog::ExtraDescDialog(QWidget* parent, int max_line_length)
   auto* form = new QFormLayout();
   keywords_ = new QLineEdit(this);
   keywords_->setPlaceholderText(QStringLiteral("es. alberi secolari  (parole per look/examine)"));
-  description_ = new LineLimitedPlainTextEdit(this);
+  description_ = new MudColorTextEdit(this);
   configure_mud_text_field(description_);
   description_->setAutoWrap(true);
   description_->setMaxLineLength(max_line_length_ > 0 ? max_line_length_ : kDefaultMudLineLength);
@@ -113,7 +114,7 @@ ExtraDescDialog::ExtraDescDialog(QWidget* parent, int max_line_length)
 
 void ExtraDescDialog::setExtra(const eleutheria::ExtraDesc& extra) {
   keywords_->setText(QString::fromStdString(extra.keywords));
-  description_->setPlainText(QString::fromStdString(extra.description));
+  description_->setStorageText(QString::fromStdString(extra.description));
 }
 
 eleutheria::ExtraDesc ExtraDescDialog::extra() const {
@@ -122,8 +123,8 @@ eleutheria::ExtraDesc ExtraDescDialog::extra() const {
   const auto& fmt = MudTextFormat::instance();
   const QString wrapped =
       max_line_length_ > 0
-          ? reflow_mud_text(description_->toPlainText(), max_line_length_, fmt.justify())
-          : wrap_mud_description(description_->toPlainText(), max_line_length_);
+          ? reflow_mud_text(description_->storageText(), max_line_length_, fmt.justify())
+          : wrap_mud_description(description_->storageText(), max_line_length_);
   ed.description = wrapped.toStdString();
   return ed;
 }

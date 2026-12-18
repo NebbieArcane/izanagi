@@ -192,6 +192,14 @@ std::string TokenReader::read_tilde_string() {
   throw IoError("Unterminated tilde string");
 }
 
+std::string TokenReader::peek_raw_line() const {
+  std::size_t end = pos_;
+  while(end < text_.size() && text_[end] != '\n' && text_[end] != '\r') {
+    ++end;
+  }
+  return text_.substr(pos_, end - pos_);
+}
+
 void TokenReader::read_dice(std::int64_t* n, std::int64_t* s, std::int64_t* b) {
   skip_ws();
   *n = 0;
@@ -330,6 +338,14 @@ void write_tilde_string(std::ostream& out, std::string_view value) {
     // Classic writers often put ~ after content; description may contain newlines.
   }
   out << "~\n";
+}
+
+void write_tilde_paragraph(std::ostream& out, std::string_view value) {
+  if(value.find('\n') == std::string_view::npos) {
+    write_tilde_string(out, value);
+    return;
+  }
+  write_tilde_block(out, value);
 }
 
 }  // namespace eleutheria

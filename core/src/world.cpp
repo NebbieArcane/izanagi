@@ -1,11 +1,19 @@
 #include "eleutheria/world.hpp"
 
+#include "eleutheria/english_lexicon.hpp"
+#include "eleutheria/mud_colors.hpp"
+#include "eleutheria/mud_text.hpp"
+#include "eleutheria/text_lines.hpp"
 #include "eleutheria/workspace_index.hpp"
 
 #include <cctype>
+#include <set>
+#include <unordered_set>
 
 namespace eleutheria {
 namespace {
+
+constexpr std::int64_t kActSpec = 1;  // ACT_SPEC / catalog bit 0
 
 std::string describe_external_ref(const char* what, std::int64_t vnum,
                                   const IndexedEntity* found) {
@@ -17,9 +25,80 @@ std::string describe_external_ref(const char* what, std::int64_t vnum,
          " non nel workspace (placeholder accettato)";
 }
 
+void add_missing_ref(std::vector<ValidationIssue>* issues, const char* kind_tag,
+                     std::int64_t issue_vnum, const char* what, std::int64_t ref_vnum,
+                     const IndexedEntity* found) {
+  if(found != nullptr) {
+    issues->push_back(ValidationIssue{ValidationIssue::Severity::Info, kind_tag, issue_vnum,
+                                      describe_external_ref(what, ref_vnum, found)});
+    return;
+  }
+  issues->push_back(ValidationIssue{
+      ValidationIssue::Severity::Error, kind_tag, issue_vnum,
+      std::string(what) + " " + std::to_string(ref_vnum) + " assente dall'area e dal workspace"});
+}
+
+void check_text_field(std::vector<ValidationIssue>* issues, const std::string& kind,
+                      std::int64_t vnum, const std::string& label, const std::string& text,
+                      int max_line_length) {
+  if(max_line_length > 0) {
+    const TextLineLengthReport lines = check_text_line_lengths(text, max_line_length);
+    for(const auto& over : lines.overlong) {
+      issues->push_back(ValidationIssue{
+          ValidationIssue::Severity::Warning, kind, vnum,
+          label + " riga " + std::to_string(over.line_number) + " troppo lunga (" +
+              std::to_string(over.length) + " > " + std::to_string(max_line_length) + ")"});
+    }
+  }
+  const std::size_t bad = count_non_mud_ascii_chars(text);
+  if(bad > 0) {
+    issues->push_back(ValidationIssue{
+        ValidationIssue::Severity::Warning, kind, vnum,
+        label + " contiene " + std::to_string(bad) +
+            " caratteri non-ASCII (il client aspetta e'/a'/o')"});
+  }
+  const std::vector<std::string> english = find_english_tokens(text);
+  if(!english.empty()) {
+    issues->push_back(ValidationIssue{
+        ValidationIssue::Severity::Warning, "english_text", vnum,
+        label + ": possibili termini inglesi (" + join_english_tokens(english) + ")"});
+  }
+}
+
 }  // namespace
 
-std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEntityIndex* index) {
+std::size_t ValidationReport::error_count() const {
+  std::size_t count = 0;
+  for(const auto& issue : issues) {
+    if(issue.severity == ValidationIssue::Severity::Error) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+std::size_t ValidationReport::warning_count() const {
+  std::size_t count = 0;
+  for(const auto& issue : issues) {
+    if(issue.severity == ValidationIssue::Severity::Warning) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+std::size_t ValidationReport::info_count() const {
+  std::size_t count = 0;
+  for(const auto& issue : issues) {
+    if(issue.severity == ValidationIssue::Severity::Info) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEntityIndex* index,
+                                           const ValidationOptions& options) {
   std::vector<ValidationIssue> issues;
 
   auto add = [&](ValidationIssue::Severity sev, const std::string& kind, std::int64_t vnum,
@@ -31,17 +110,52 @@ std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEnti
     if(room.name.empty()) {
       add(ValidationIssue::Severity::Warning, "room", vnum, "Nome stanza vuoto");
     }
+    check_text_field(&issues, "room", vnum, "nome", room.name, options.max_line_length);
+    check_text_field(&issues, "room", vnum, "descrizione", room.description,
+                     options.max_line_length);
+    for(const auto& ed : room.extras) {
+      check_text_field(&issues, "room", vnum, "extra", ed.description, options.max_line_length);
+    }
     for(int d = 0; d < kMaxExits; ++d) {
       const Exit& ex = room.exits[static_cast<std::size_t>(d)];
       if(!ex.present) {
         continue;
       }
+      check_text_field(&issues, "room", vnum, "uscita " + std::to_string(d),
+                       ex.general_description, options.max_line_length);
       if(ex.to_room >= 0 && area.rooms.find(ex.to_room) == area.rooms.end()) {
         const IndexedEntity* found = index ? index->find_room(ex.to_room) : nullptr;
-        add(ValidationIssue::Severity::Info, "room", vnum,
-            "Uscita " + std::to_string(d) + ": " +
-                describe_external_ref("stanza", ex.to_room, found));
+        add_missing_ref(&issues, "room", vnum, "Uscita verso stanza", ex.to_room, found);
       }
+    }
+  }
+
+  for(const auto& [vnum, mob] : area.mobiles) {
+    check_text_field(&issues, "mob", vnum, "short", mob.short_descr, options.max_line_length);
+    check_text_field(&issues, "mob", vnum, "long", mob.long_descr, options.max_line_length);
+    check_text_field(&issues, "mob", vnum, "descrizione", mob.description,
+                     options.max_line_length);
+    const MobExpEstimate xp = estimate_mob_exp(mob);
+    if(xp.bonus_unusually_high) {
+      add(ValidationIssue::Severity::Error, "mob", vnum,
+          "bonus XP " + std::to_string(mob.exp) +
+              " troppo alto (rischio overflow GET_EXP; usa 1-4 o XP fisso negativo)");
+    }
+    if(mob.letter == 'S' && mob.level >= 10 && mob.hit_dice_n <= 1 && mob.hit_dice_s <= 1 &&
+       mob.hit_dice_b <= 0) {
+      add(ValidationIssue::Severity::Warning, "mob", vnum,
+          "tipo S con livello " + std::to_string(mob.level) +
+              ": gli HP usano i dadi hit, non il livello; preferisci A/N/B/L con hit bonus");
+    }
+  }
+
+  for(const auto& [vnum, obj] : area.objects) {
+    check_text_field(&issues, "obj", vnum, "short", obj.short_description,
+                     options.max_line_length);
+    check_text_field(&issues, "obj", vnum, "descrizione", obj.description,
+                     options.max_line_length);
+    for(const auto& ed : obj.extras) {
+      check_text_field(&issues, "obj", vnum, "extra", ed.description, options.max_line_length);
     }
   }
 
@@ -52,27 +166,23 @@ std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEnti
       }
       if(cmd.command == 'M' && area.mobiles.find(cmd.arg1) == area.mobiles.end()) {
         const IndexedEntity* found = index ? index->find_mob(cmd.arg1) : nullptr;
-        add(ValidationIssue::Severity::Info, "zone", num,
-            std::string("Reset M: ") + describe_external_ref("mob", cmd.arg1, found));
+        add_missing_ref(&issues, "zone", num, "Reset M mob", cmd.arg1, found);
       }
       if((cmd.command == 'O' || cmd.command == 'G' || cmd.command == 'E' || cmd.command == 'P') &&
          area.objects.find(cmd.arg1) == area.objects.end()) {
         const IndexedEntity* found = index ? index->find_obj(cmd.arg1) : nullptr;
-        add(ValidationIssue::Severity::Info, "zone", num,
-            std::string("Reset ") + cmd.command + ": " +
-                describe_external_ref("oggetto", cmd.arg1, found));
+        const std::string label = std::string("Reset ") + cmd.command + " oggetto";
+        add_missing_ref(&issues, "zone", num, label.c_str(), cmd.arg1, found);
       }
       if((cmd.command == 'M' || cmd.command == 'O') && cmd.arg3 >= 0 &&
          area.rooms.find(cmd.arg3) == area.rooms.end()) {
         const IndexedEntity* found = index ? index->find_room(cmd.arg3) : nullptr;
-        add(ValidationIssue::Severity::Info, "zone", num,
-            std::string("Reset ") + cmd.command + ": " +
-                describe_external_ref("stanza", cmd.arg3, found));
+        const std::string label = std::string("Reset ") + cmd.command + " stanza";
+        add_missing_ref(&issues, "zone", num, label.c_str(), cmd.arg3, found);
       }
       if(cmd.command == 'D' && area.rooms.find(cmd.arg1) == area.rooms.end()) {
         const IndexedEntity* found = index ? index->find_room(cmd.arg1) : nullptr;
-        add(ValidationIssue::Severity::Info, "zone", num,
-            std::string("Reset D: ") + describe_external_ref("stanza", cmd.arg1, found));
+        add_missing_ref(&issues, "zone", num, "Reset D stanza", cmd.arg1, found);
       }
     }
   }
@@ -80,8 +190,11 @@ std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEnti
   for(const auto& [keeper, shop] : area.shops) {
     if(area.mobiles.find(shop.keeper) == area.mobiles.end()) {
       const IndexedEntity* found = index ? index->find_mob(shop.keeper) : nullptr;
-      add(ValidationIssue::Severity::Info, "shop", shop.keeper,
-          describe_external_ref("shopkeeper mob", shop.keeper, found));
+      add_missing_ref(&issues, "shop", shop.keeper, "shopkeeper mob", shop.keeper, found);
+    }
+    if(shop.in_room > 0 && area.rooms.find(shop.in_room) == area.rooms.end()) {
+      const IndexedEntity* found = index ? index->find_room(shop.in_room) : nullptr;
+      add_missing_ref(&issues, "shop", shop.keeper, "shop in_room", shop.in_room, found);
     }
     for(const auto produce : shop.producing) {
       if(produce < 0) {
@@ -89,59 +202,76 @@ std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEnti
       }
       if(area.objects.find(produce) == area.objects.end()) {
         const IndexedEntity* found = index ? index->find_obj(produce) : nullptr;
-        add(ValidationIssue::Severity::Info, "shop", shop.keeper,
-            describe_external_ref("shop produce oggetto", produce, found));
+        add_missing_ref(&issues, "shop", shop.keeper, "shop produce oggetto", produce, found);
       }
     }
   }
 
+  std::set<std::pair<char, std::int64_t>> spe_assignments;
+  std::unordered_set<std::int64_t> spe_mobs;
   for(const auto& sa : area.specials) {
     if(sa.is_comment) {
       continue;
     }
-    if(sa.kind == 'M' && area.mobiles.find(sa.vnum) == area.mobiles.end()) {
-      const IndexedEntity* found = index ? index->find_mob(sa.vnum) : nullptr;
-      add(ValidationIssue::Severity::Info, "spe", sa.vnum,
-          describe_external_ref("special mob", sa.vnum, found));
+    if(sa.name.empty()) {
+      add(ValidationIssue::Severity::Error, "spe", sa.vnum, "special senza nome procedura");
+    } else if(!options.known_special_procs.empty()) {
+      // Catalogo extra: se popolato, segnala solo nomi fuori lista (allowlist parziale).
+      if(options.known_special_procs.count(sa.name) == 0) {
+        add(ValidationIssue::Severity::Info, "spe", sa.vnum,
+            "special '" + sa.name +
+                "' non nella lista extra (menu Strumenti → catalogo special proc)");
+      }
+    }
+    const auto key = std::make_pair(sa.kind, sa.vnum);
+    if(!spe_assignments.insert(key).second) {
+      add(ValidationIssue::Severity::Warning, "spe", sa.vnum,
+          std::string("assegnazione special duplicata per ") + sa.kind + " #" +
+              std::to_string(sa.vnum));
+    }
+    if(sa.kind == 'M') {
+      spe_mobs.insert(sa.vnum);
+      if(area.mobiles.find(sa.vnum) == area.mobiles.end()) {
+        const IndexedEntity* found = index ? index->find_mob(sa.vnum) : nullptr;
+        add_missing_ref(&issues, "spe", sa.vnum, "special mob", sa.vnum, found);
+      } else if((area.mobiles.at(sa.vnum).act & kActSpec) == 0) {
+        add(ValidationIssue::Severity::Warning, "spe", sa.vnum,
+            "mob ha special proc ma flag ACT_SPEC non impostato");
+      }
     } else if(sa.kind == 'O' && area.objects.find(sa.vnum) == area.objects.end()) {
       const IndexedEntity* found = index ? index->find_obj(sa.vnum) : nullptr;
-      add(ValidationIssue::Severity::Info, "spe", sa.vnum,
-          describe_external_ref("special oggetto", sa.vnum, found));
+      add_missing_ref(&issues, "spe", sa.vnum, "special oggetto", sa.vnum, found);
     } else if(sa.kind == 'R' && area.rooms.find(sa.vnum) == area.rooms.end()) {
       const IndexedEntity* found = index ? index->find_room(sa.vnum) : nullptr;
-      add(ValidationIssue::Severity::Info, "spe", sa.vnum,
-          describe_external_ref("special stanza", sa.vnum, found));
+      add_missing_ref(&issues, "spe", sa.vnum, "special stanza", sa.vnum, found);
+    }
+  }
+
+  for(const auto& [vnum, mob] : area.mobiles) {
+    if((mob.act & kActSpec) != 0 && spe_mobs.count(vnum) == 0) {
+      add(ValidationIssue::Severity::Warning, "spe", vnum,
+          "mob ha ACT_SPEC ma nessuna riga M nel .spe");
     }
   }
 
   return issues;
 }
 
+ValidationReport validate_area_report(const Area& area, const WorkspaceEntityIndex* index,
+                                      const ValidationOptions& options) {
+  ValidationReport report;
+  report.issues = validate_area(area, index, options);
+  return report;
+}
+
 std::string strip_mud_colors(std::string_view text) {
-  std::string out;
-  out.reserve(text.size());
-  for(std::size_t i = 0; i < text.size(); ++i) {
-    if(text[i] == '$' && i + 5 < text.size() && text[i + 1] == 'c') {
-      // $cNNNN
-      bool digits = true;
-      for(int k = 0; k < 4; ++k) {
-        if(!std::isdigit(static_cast<unsigned char>(text[i + 2 + static_cast<std::size_t>(k)]))) {
-          digits = false;
-          break;
-        }
-      }
-      if(digits) {
-        i += 5;
-        continue;
-      }
+  // Per etichette lista: togli $c/$$c, a capo → spazio, spazi multipli compressi.
+  std::string out = strip_mud_color_codes(std::string(text));
+  for(char& c : out) {
+    if(c == '\n' || c == '\r') {
+      c = ' ';
     }
-    if(text[i] == '\n' || text[i] == '\r') {
-      out.push_back(' ');
-      continue;
-    }
-    out.push_back(text[i]);
   }
-  // compact spaces
   std::string compact;
   bool space = false;
   for(char c : out) {
@@ -229,12 +359,15 @@ void preserve_flag_tokens(Room& edited, const Room& previous) {
                      previous.room_flags_token);
   keep_token_if_same(edited.tele_mask, edited.tele_mask_token, previous.tele_mask,
                      previous.tele_mask_token);
+  // Conserva le righe grezze: al save write_* le riusa solo se ancora valide.
+  edited.flags_line_raw = previous.flags_line_raw;
   for(std::size_t i = 0; i < edited.exits.size(); ++i) {
     if(!edited.exits[i].present || !previous.exits[i].present) {
       continue;
     }
     keep_token_if_same(edited.exits[i].exit_info, edited.exits[i].exit_info_token,
                        previous.exits[i].exit_info, previous.exits[i].exit_info_token);
+    edited.exits[i].data_line_raw = previous.exits[i].data_line_raw;
   }
 }
 

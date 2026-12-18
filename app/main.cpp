@@ -1,3 +1,4 @@
+#include "app_i18n.hpp"
 #include "main_window.hpp"
 
 #include <QApplication>
@@ -22,7 +23,8 @@ int main(int argc, char* argv[]) {
   QApplication::setApplicationName("Izanagi");
   QApplication::setOrganizationName("NebbieArcane");
   QApplication::setOrganizationDomain("nebbiearcane.org");
-  QApplication::setApplicationVersion("0.1.0");
+  QApplication::setApplicationVersion(applicationVersionLabel());
+  loadSavedAppLanguage();
   const QIcon app_icon = load_app_icon();
   QApplication::setWindowIcon(app_icon);
 

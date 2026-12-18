@@ -66,4 +66,5 @@ class LineLimitedPlainTextEdit : public QPlainTextEdit {
   bool reflowing_ = false;
 };
 
-void configure_mud_text_field(LineLimitedPlainTextEdit* field);
+/** @deprecated Prefer MudColorTextEdit + configure_mud_text_field in mud_color_widgets.hpp */
+void configure_mud_text_field_plain(LineLimitedPlainTextEdit* field);

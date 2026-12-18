@@ -5,10 +5,13 @@
 #include "eleutheria/workspace_index.hpp"
 
 #include <QWidget>
+#include <cstdint>
+#include <map>
 #include <optional>
+#include <string>
 
 class QLineEdit;
-class LineLimitedPlainTextEdit;
+class MudColorTextEdit;
 class QComboBox;
 class QTableWidget;
 class QListWidget;
@@ -33,6 +36,12 @@ class RoomEditor : public QWidget {
   void clear();
   void rebuildSummary();
   void setMaxLineLength(int max_length);
+  MudColorTextEdit* focusedMudField() const;
+  /**
+   * Converte in ASCII (accenti -> lettera + apostrofo, ecc.) nome, descrizione, bright,
+   * extra description e testi delle uscite. Ritorna true se qualcosa e' cambiato.
+   */
+  bool normalizeMudAsciiAllFields();
 
  signals:
   void edited();
@@ -80,9 +89,9 @@ class RoomEditor : public QWidget {
 
   QTabWidget* tabs_ = nullptr;
   QLineEdit* vnum_ = nullptr;
-  QLineEdit* name_ = nullptr;
+  MudColorTextEdit* name_ = nullptr;
   QLineEdit* flags_summary_ = nullptr;
-  LineLimitedPlainTextEdit* description_ = nullptr;
+  MudColorTextEdit* description_ = nullptr;
   QLineEdit* zone_hint_ = nullptr;
   FlagEditor* flags_ = nullptr;
   QComboBox* sector_ = nullptr;
@@ -100,8 +109,8 @@ class RoomEditor : public QWidget {
   QCheckBox* tunnel_enable_ = nullptr;
   QLineEdit* moblim_ = nullptr;
   QCheckBox* bright_enable_ = nullptr;
-  LineLimitedPlainTextEdit* bright_night_ = nullptr;
-  LineLimitedPlainTextEdit* bright_day_ = nullptr;
+  MudColorTextEdit* bright_night_ = nullptr;
+  MudColorTextEdit* bright_day_ = nullptr;
 
   QListWidget* entered_from_list_ = nullptr;
   QListWidget* contents_list_ = nullptr;
@@ -124,6 +133,7 @@ class MobEditor : public QWidget {
   eleutheria::Mobile save(const eleutheria::Mobile* previous = nullptr) const;
   void clear();
   void setMaxLineLength(int max_length);
+  MudColorTextEdit* focusedMudField() const;
 
  signals:
   void edited();
@@ -137,10 +147,10 @@ class MobEditor : public QWidget {
   bool loading_ = false;
   QTabWidget* tabs_ = nullptr;
   QLineEdit* vnum_ = nullptr;
-  QLineEdit* name_ = nullptr;
-  QLineEdit* short_ = nullptr;
-  LineLimitedPlainTextEdit* long_ = nullptr;
-  LineLimitedPlainTextEdit* description_ = nullptr;
+  MudColorTextEdit* name_ = nullptr;
+  MudColorTextEdit* short_ = nullptr;
+  MudColorTextEdit* long_ = nullptr;
+  MudColorTextEdit* description_ = nullptr;
   FlagEditor* act_ = nullptr;
   FlagEditor* affect_ = nullptr;
   QLineEdit* alignment_ = nullptr;
@@ -167,8 +177,8 @@ class MobEditor : public QWidget {
   FlagEditor* immune_ = nullptr;
   FlagEditor* m_immune_ = nullptr;
   FlagEditor* susc_ = nullptr;
-  LineLimitedPlainTextEdit* sounds_ = nullptr;
-  LineLimitedPlainTextEdit* distant_sounds_ = nullptr;
+  MudColorTextEdit* sounds_ = nullptr;
+  MudColorTextEdit* distant_sounds_ = nullptr;
   QLabel* hit_bonus_label_ = nullptr;
   QLabel* hit_dice_label_ = nullptr;
 };
@@ -182,6 +192,7 @@ class ObjEditor : public QWidget {
   eleutheria::GameObject save(const eleutheria::GameObject* previous = nullptr) const;
   void clear();
   void setMaxLineLength(int max_length);
+  MudColorTextEdit* focusedMudField() const;
 
  signals:
   void edited();
@@ -195,10 +206,10 @@ class ObjEditor : public QWidget {
   bool loading_ = false;
   QTabWidget* tabs_ = nullptr;
   QLineEdit* vnum_ = nullptr;
-  QLineEdit* name_ = nullptr;
-  QLineEdit* short_ = nullptr;
-  LineLimitedPlainTextEdit* description_ = nullptr;
-  LineLimitedPlainTextEdit* action_ = nullptr;
+  MudColorTextEdit* name_ = nullptr;
+  MudColorTextEdit* short_ = nullptr;
+  MudColorTextEdit* description_ = nullptr;
+  MudColorTextEdit* action_ = nullptr;
   QComboBox* type_ = nullptr;
   FlagEditor* extra_ = nullptr;
   FlagEditor* extra2_ = nullptr;
@@ -217,8 +228,8 @@ class ObjEditor : public QWidget {
   QTableWidget* affects_ = nullptr;
   ExtraDescListEditor* extras_ = nullptr;
   QCheckBox* forbidden_enable_ = nullptr;
-  LineLimitedPlainTextEdit* forbidden_char_ = nullptr;
-  LineLimitedPlainTextEdit* forbidden_room_ = nullptr;
+  MudColorTextEdit* forbidden_char_ = nullptr;
+  MudColorTextEdit* forbidden_room_ = nullptr;
 };
 
 class ZoneEditor : public QWidget {
@@ -269,4 +280,81 @@ class SpeEditor : public QWidget {
   QPushButton* add_btn_ = nullptr;
   QPushButton* browse_btn_ = nullptr;
   QPushButton* remove_btn_ = nullptr;
+};
+
+/**
+ * Editor negozi (.shp): lista + modulo. Su Restyle i negozi sono indicizzati per keeper
+ * (vnum del mob negoziante), non c'e' un vnum negozio separato.
+ * Le modifiche vengono riportate subito nella copia di lavoro: save() la restituisce.
+ */
+class ShopEditor : public QWidget {
+  Q_OBJECT
+ public:
+  explicit ShopEditor(const eleutheria::Catalog& catalog, QWidget* parent = nullptr);
+  void setArea(eleutheria::Area* area);
+  void setWorkspaceIndex(const eleutheria::WorkspaceEntityIndex* index,
+                         const QString& current_area_name = {});
+  /** Carica la mappa negozi dell'area (keeper -> Shop). Non emette edited(). */
+  void load(const std::map<std::int64_t, eleutheria::Shop>& shops);
+  /** Mappa negozi corrente (include le modifiche del modulo). */
+  std::map<std::int64_t, eleutheria::Shop> save() const { return shops_; }
+  void clear();
+  /** Seleziona il negozio con questo keeper; false se non esiste. */
+  bool selectShop(std::int64_t keeper);
+  MudColorTextEdit* focusedMudField() const;
+  /** Aggiunge un negozio per il keeper dato (senza dialog). false se esiste gia'. */
+  bool addShopForKeeper(std::int64_t keeper);
+
+ public slots:
+  /** Chiede il mob keeper e crea un negozio con messaggi di default. */
+  void addShop();
+  /** Rimuove (con conferma) il negozio selezionato. */
+  void removeSelected();
+
+ signals:
+  void edited();
+
+ private slots:
+  void onCurrentRowChanged();
+
+ private:
+  void rebuildList(std::optional<std::int64_t> select = std::nullopt);
+  void loadForm(const eleutheria::Shop& shop);
+  void commitForm();
+  void updateKeeperHint();
+  std::string keeperLabel(std::int64_t vnum) const;
+  void browseKeeper();
+  void browseProducing(int index);
+  void browseRoom();
+
+  const eleutheria::Catalog& catalog_;
+  eleutheria::Area* area_ = nullptr;
+  const eleutheria::WorkspaceEntityIndex* workspace_index_ = nullptr;
+  QString current_area_name_;
+  bool loading_ = false;
+
+  std::map<std::int64_t, eleutheria::Shop> shops_;
+  std::optional<std::int64_t> current_;
+  /** Testo che i campi messaggio mostravano al caricamento (per non alterare i non toccati). */
+  QString message_snapshot_[eleutheria::kMaxShopMsg];
+
+  QListWidget* list_ = nullptr;
+  QPushButton* add_btn_ = nullptr;
+  QPushButton* remove_btn_ = nullptr;
+  QWidget* form_ = nullptr;
+  QLineEdit* keeper_ = nullptr;
+  QLabel* keeper_hint_ = nullptr;
+  QLineEdit* in_room_ = nullptr;
+  QLineEdit* producing_[eleutheria::kMaxShopProduce] = {};
+  QComboBox* type_[eleutheria::kMaxShopType] = {};
+  QLineEdit* profit_buy_ = nullptr;
+  QLineEdit* profit_sell_ = nullptr;
+  MudColorTextEdit* messages_[eleutheria::kMaxShopMsg] = {};
+  QLineEdit* temper1_ = nullptr;
+  QLineEdit* temper2_ = nullptr;
+  QLineEdit* with_who_ = nullptr;
+  QLineEdit* open1_ = nullptr;
+  QLineEdit* close1_ = nullptr;
+  QLineEdit* open2_ = nullptr;
+  QLineEdit* close2_ = nullptr;
 };

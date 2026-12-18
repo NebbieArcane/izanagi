@@ -1,17 +1,26 @@
 #include "main_window.hpp"
 
+#include "app_i18n.hpp"
 #include "app_theme.hpp"
+#include "edit_menu.hpp"
+#include "spin_box_wheel_guard.hpp"
 #include "area_panel.hpp"
 #include "exit_dialog.hpp"
 #include "line_limited_edit.hpp"
+#include "mud_color_common.hpp"
+#include "mud_color_dialogs.hpp"
+#include "mud_color_widgets.hpp"
+#include "release_update_checker.hpp"
 #include "project_panel.hpp"
 #include "project_store.hpp"
+#include "special_proc_catalog_dialog.hpp"
 #include "workspace_tree.hpp"
 #include "editors.hpp"
 #include "file_dialogs.hpp"
 #include "workspace_manager.hpp"
 
 #include "eleutheria/area_io.hpp"
+#include "eleutheria/area_tools.hpp"
 #include "eleutheria/workspace.hpp"
 #include "eleutheria/workspace_index.hpp"
 #include "eleutheria/world.hpp"
@@ -41,8 +50,10 @@
 #include <QListWidgetItem>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QDateTime>
 #include <QMenu>
 #include <QMenuBar>
+#include <QNetworkAccessManager>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -71,15 +82,16 @@ constexpr const char* kLastWorkspacePathKey = "ui/lastWorkspacePath";
 constexpr const char* kMaxLineLengthKey = "ui/maxLineLength";
 constexpr const char* kWindowGeometryKey = "ui/mainWindowGeometry";
 constexpr const char* kWindowStateKey = "ui/mainWindowState";
+constexpr const char* kCheckUpdatesKey = "updates/checkOnStartup";
+constexpr const char* kLastUpdateCheckKey = "updates/lastCheck";
+constexpr const char* kDismissedUpdateVersionKey = "updates/dismissedVersion";
 constexpr int kWindowStateVersion = 2;
 
-const QStringList& workspace_column_labels() {
-  static const QStringList labels = {
-      QStringLiteral("Cartella"), QStringLiteral("Nome"),   QStringLiteral("Autore"),
-      QStringLiteral("Zona"),     QStringLiteral("Top vnum"), QStringLiteral("Stanze"),
-      QStringLiteral("Mob"),      QStringLiteral("Oggetti"),
+QStringList workspace_column_labels() {
+  return {
+      appTr("col.folder"), appTr("col.name"),    appTr("col.author"), appTr("col.zone"),
+      appTr("col.top_vnum"), appTr("col.rooms"), appTr("col.mobs"),   appTr("col.objects"),
   };
-  return labels;
 }
 
 QString strip_zone_author(QString name, QString* author_out) {
@@ -99,12 +111,17 @@ QString strip_zone_author(QString name, QString* author_out) {
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), catalog_(eleutheria::Catalog::nebbie_defaults()) {
-  setWindowTitle("Izanagi (Nebbie Arcane)");
+  setWindowTitle(izanagiWindowTitle());
   resize(1180, 760);
   current_theme_ = load_saved_theme();
   applyCurrentTheme();
   loadMaxLineLength();
+  loadUpdateSettings();
   projects_ = new ProjectStore(this);
+  network_ = new QNetworkAccessManager(this);
+  update_checker_ = new ReleaseUpdateChecker(ReleaseProduct::Izanagi, this);
+  connect(update_checker_, &ReleaseUpdateChecker::checkFinished, this,
+          &MainWindow::onUpdateCheckFinished);
   buildUi();
   {
     QSettings settings(QStringLiteral("NebbieArcane"), QStringLiteral("Izanagi"));
@@ -118,6 +135,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), catalog_(eleuther
   // Dopo show()/event loop: su macOS Intel setOverrideCursor nel costruttore
   // crasha in CGImageCreate (Qt WaitCursor). Anche l'indice e' lavoro pesante.
   QTimer::singleShot(0, this, &MainWindow::restoreLastWorkspace);
+  scheduleStartupUpdateCheck();
 }
 
 void MainWindow::applyCurrentTheme() {
@@ -161,13 +179,9 @@ void MainWindow::applyMaxLineLength() {
 
 void MainWindow::editLineLengthLimit() {
   bool ok = false;
-  const int value = QInputDialog::getInt(
-      this, QStringLiteral("Limite caratteri per riga"),
-      QStringLiteral(
-          "Numero massimo di caratteri per riga nei testi MUD\n"
-          "(descrizioni stanze, mob, oggetti).\n"
-          "Imposta 0 per disattivare la barra."),
-      max_line_length_, 0, 512, 1, &ok);
+  const int value = QInputDialog::getInt(this, appTr("dialog.line_limit_title"),
+                                         appTr("dialog.line_limit_text"), max_line_length_, 0, 512,
+                                         1, &ok);
   if(!ok) {
     return;
   }
@@ -175,10 +189,9 @@ void MainWindow::editLineLengthLimit() {
   saveMaxLineLength();
   applyMaxLineLength();
   if(max_line_length_ > 0) {
-    statusBar()->showMessage(
-        QStringLiteral("Limite righe impostato a %1 caratteri.").arg(max_line_length_), 5000);
+    statusBar()->showMessage(appTr("status.line_limit_on", QString::number(max_line_length_)), 5000);
   } else {
-    statusBar()->showMessage(QStringLiteral("Barra limite caratteri disattivata."), 5000);
+    statusBar()->showMessage(appTr("status.line_limit_off"), 5000);
   }
 }
 
@@ -192,61 +205,65 @@ void MainWindow::buildUi() {
   center->setMaximumSize(0, 0);
   setCentralWidget(center);
 
-  // ---------- Menu File ----------
-  auto* file_menu = menuBar()->addMenu(QStringLiteral("&File"));
-  file_menu->addAction(QStringLiteral("Gestione &workspace..."),
-                       QKeySequence(QStringLiteral("Ctrl+Shift+W")), this,
-                       &MainWindow::manageWorkspaces);
-  file_menu->addAction(QStringLiteral("&Apri..."), QKeySequence::Open, this, &MainWindow::openAny);
-  file_menu->addAction(QStringLiteral("&Nuova area..."), QKeySequence::New, this,
-                       &MainWindow::newArea);
-  file_menu->addAction(QStringLiteral("Aggiungi area al workspace..."), this,
-                       &MainWindow::addAreaToWorkspace);
-  file_menu->addSeparator();
-  file_menu->addAction(QStringLiteral("&Salva area"), QKeySequence::Save, this,
-                       &MainWindow::saveActiveArea);
-  file_menu->addAction(QStringLiteral("Salva area &come..."), this, &MainWindow::saveActiveAreaAs);
-  file_menu->addAction(QStringLiteral("Salva &tutto"), QKeySequence(QStringLiteral("Ctrl+Shift+S")),
-                       this, &MainWindow::saveAllAreas);
-  file_menu->addAction(QStringLiteral("C&hiudi area"), QKeySequence(QStringLiteral("Ctrl+W")), this,
-                       &MainWindow::closeActiveArea);
-  file_menu->addSeparator();
-  file_menu->addAction(QStringLiteral("&Esci"), QKeySequence::Quit, this, &QWidget::close);
-
   // ---------- Pannelli ----------
   workspace_dock_ = buildWorkspaceDock();
   addDockWidget(Qt::LeftDockWidgetArea, workspace_dock_);
 
-  area_placeholder_dock_ = new QDockWidget(QStringLiteral("Edit area"), this);
+  area_placeholder_dock_ = new QDockWidget(appTr("ui.edit_area"), this);
   area_placeholder_dock_->setObjectName(QStringLiteral("areaPlaceholderDock"));
   area_placeholder_dock_->setFeatures(QDockWidget::DockWidgetMovable |
                                       QDockWidget::DockWidgetFloatable);
-  auto* placeholder = new QLabel(
-      QStringLiteral("<div style='font-size:15px'><b>Nessuna area aperta</b></div><br>"
-                     "Doppio clic su un'area nel pannello <b>Workspace</b>,<br>"
-                     "oppure <b>File &rarr; Apri...</b> / <b>Nuova area</b>.<br><br>"
-                     "Puoi aprire piu' aree insieme: ognuna ha il suo pannello,<br>"
-                     "che puoi spostare, affiancare o staccare su un altro schermo."),
-      area_placeholder_dock_);
+  auto* placeholder = new QLabel(appTr("ui.no_area_open"), area_placeholder_dock_);
+  placeholder->setObjectName(QStringLiteral("areaPlaceholderLabel"));
   placeholder->setAlignment(Qt::AlignCenter);
   placeholder->setTextFormat(Qt::RichText);
   area_placeholder_dock_->setWidget(placeholder);
   addDockWidget(Qt::RightDockWidgetArea, area_placeholder_dock_);
   resizeDocks({workspace_dock_, area_placeholder_dock_}, {620, 760}, Qt::Horizontal);
 
-  // ---------- Menu Visualizza ----------
-  auto* view_menu = menuBar()->addMenu(QStringLiteral("&Visualizza"));
+  setupMenus();
+
+  status_counts_ = new QLabel(this);
+  statusBar()->addWidget(status_counts_, 1);
+}
+
+void MainWindow::setupMenus() {
+  menuBar()->clear();
+  theme_group_ = nullptr;
+  check_updates_startup_action_ = nullptr;
+  workspace_column_actions_.clear();
+
+  auto* file_menu = menuBar()->addMenu(appTr("menu.file"));
+  file_menu->addAction(appTr("menu.manage_workspaces"), QKeySequence(QStringLiteral("Ctrl+Shift+W")),
+                       this, &MainWindow::manageWorkspaces);
+  file_menu->addAction(appTr("menu.open"), QKeySequence::Open, this, &MainWindow::openAny);
+  file_menu->addAction(appTr("menu.new_area"), QKeySequence::New, this, &MainWindow::newArea);
+  file_menu->addAction(appTr("menu.add_area"), this, &MainWindow::addAreaToWorkspace);
+  file_menu->addSeparator();
+  file_menu->addAction(appTr("menu.save_area"), QKeySequence::Save, this, &MainWindow::saveActiveArea);
+  file_menu->addAction(appTr("menu.save_area_as"), this, &MainWindow::saveActiveAreaAs);
+  file_menu->addAction(appTr("menu.save_all"), QKeySequence(QStringLiteral("Ctrl+Shift+S")), this,
+                       &MainWindow::saveAllAreas);
+  file_menu->addAction(appTr("menu.close_area"), QKeySequence(QStringLiteral("Ctrl+W")), this,
+                       &MainWindow::closeActiveArea);
+  file_menu->addSeparator();
+  file_menu->addAction(appTr("menu.exit"), QKeySequence::Quit, this, &QWidget::close);
+
+  addStandardEditMenu(menuBar());
+
+  auto* view_menu = menuBar()->addMenu(appTr("menu.view"));
   workspace_toggle_action_ = workspace_dock_->toggleViewAction();
-  workspace_toggle_action_->setText(QStringLiteral("Finestra workspace"));
+  workspace_toggle_action_->setText(appTr("menu.workspace_window"));
   workspace_toggle_action_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+A")));
   view_menu->addAction(workspace_toggle_action_);
-  area_toggle_action_ = view_menu->addAction(QStringLiteral("Finestre edit area"));
+  const bool areas_visible = area_toggle_action_ == nullptr || area_toggle_action_->isChecked();
+  area_toggle_action_ = view_menu->addAction(appTr("menu.area_windows"));
   area_toggle_action_->setCheckable(true);
-  area_toggle_action_->setChecked(true);
+  area_toggle_action_->setChecked(areas_visible);
   area_toggle_action_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+E")));
   connect(area_toggle_action_, &QAction::toggled, this, &MainWindow::setAreaWindowsVisible);
   view_menu->addSeparator();
-  auto* theme_menu = view_menu->addMenu(QStringLiteral("Tema"));
+  auto* theme_menu = view_menu->addMenu(appTr("menu.theme"));
   theme_group_ = new QActionGroup(this);
   theme_group_->setExclusive(true);
   const AppTheme themes[] = {AppTheme::Dark, AppTheme::Light, AppTheme::ClassicGray};
@@ -263,7 +280,27 @@ void MainWindow::buildUi() {
   setupWorkspaceColumnsMenu(view_menu);
   applyWorkspaceColumnVisibility();
   view_menu->addSeparator();
-  view_menu->addAction(QStringLiteral("Ripristina disposizione pannelli"), this, [this]() {
+  auto* language_menu = view_menu->addMenu(appTr("menu.language"));
+  auto* language_group = new QActionGroup(this);
+  language_group->setExclusive(true);
+  auto* italian_action = language_menu->addAction(appTr("menu.language_it"));
+  italian_action->setCheckable(true);
+  italian_action->setData(static_cast<int>(AppLanguage::Italian));
+  language_group->addAction(italian_action);
+  auto* english_action = language_menu->addAction(appTr("menu.language_en"));
+  english_action->setCheckable(true);
+  english_action->setData(static_cast<int>(AppLanguage::English));
+  language_group->addAction(english_action);
+  if(currentAppLanguage() == AppLanguage::English) {
+    english_action->setChecked(true);
+  } else {
+    italian_action->setChecked(true);
+  }
+  connect(language_group, &QActionGroup::triggered, this, [this](QAction* action) {
+    setUiLanguage(static_cast<AppLanguage>(action->data().toInt()));
+  });
+  view_menu->addSeparator();
+  view_menu->addAction(appTr("menu.reset_docks"), this, [this]() {
     workspace_dock_->setFloating(false);
     addDockWidget(Qt::LeftDockWidgetArea, workspace_dock_);
     workspace_dock_->show();
@@ -279,24 +316,152 @@ void MainWindow::buildUi() {
     }
     area_toggle_action_->setChecked(true);
     updateAreaPlaceholder();
-    resizeDocks({workspace_dock_, area_placeholder_dock_}, {420, width() - 420},
-                Qt::Horizontal);
+    resizeDocks({workspace_dock_, area_placeholder_dock_}, {420, width() - 420}, Qt::Horizontal);
   });
 
-  // ---------- Menu Strumenti ----------
-  auto* tools_menu = menuBar()->addMenu(QStringLiteral("&Strumenti"));
-  tools_menu->addAction(QStringLiteral("&Valida area"), this, &MainWindow::validateActiveArea);
+  auto* colors_menu = menuBar()->addMenu(appTr("menu.colors"));
+  auto* show_codes = colors_menu->addAction(appTr("menu.show_color_codes"));
+  show_codes->setCheckable(true);
+  show_codes->setChecked(MudColorUi::instance().showColorCodes());
+  connect(show_codes, &QAction::toggled, this,
+          [](bool on) { MudColorUi::instance().setShowColorCodes(on); });
+  connect(&MudColorUi::instance(), &MudColorUi::showColorCodesChanged, show_codes,
+          &QAction::setChecked);
+  colors_menu->addSeparator();
+  colors_menu->addAction(appTr("menu.color_legend"), this, &MainWindow::showColorLegend);
+  colors_menu->addAction(appTr("menu.insert_color"), QKeySequence(QStringLiteral("Ctrl+Shift+C")),
+                         this, &MainWindow::insertColorCode);
+  colors_menu->addAction(appTr("menu.normalize_ascii"), this, &MainWindow::normalizeFocusedMudAscii);
 
+  auto* tools_menu = menuBar()->addMenu(appTr("menu.tools"));
+  tools_menu->addAction(appTr("menu.validate_area"), this, &MainWindow::validateActiveArea);
+  tools_menu->addSeparator();
+  tools_menu->addAction(appTr("menu.align_exits"), this, &MainWindow::alignActiveAreaExits);
+  tools_menu->addAction(appTr("menu.sync_zone_comments"), this,
+                        &MainWindow::syncActiveAreaZoneComments);
+  tools_menu->addAction(appTr("menu.normalize_room_ascii"), this,
+                        &MainWindow::normalizeCurrentRoomAscii);
+  tools_menu->addSeparator();
+  tools_menu->addAction(appTr("menu.find_duplicates"), this, &MainWindow::findDuplicateVnums);
+  tools_menu->addAction(appTr("menu.special_catalog"), this, &MainWindow::showSpecialProcCatalog);
 
-  auto* help_menu = menuBar()->addMenu(QStringLiteral("&?"));
-  help_menu->addAction(QStringLiteral("Informazioni su Izanagi..."), this, &MainWindow::about);
+  auto* help_menu = menuBar()->addMenu(appTr("menu.help"));
+  help_menu->addAction(appTr("menu.check_updates"), this, &MainWindow::checkForUpdates);
+  check_updates_startup_action_ =
+      help_menu->addAction(appTr("menu.check_updates_startup"), this,
+                           &MainWindow::toggleCheckUpdatesOnStartup);
+  check_updates_startup_action_->setCheckable(true);
+  check_updates_startup_action_->setChecked(check_updates_on_startup_);
+  help_menu->addSeparator();
+  help_menu->addAction(appTr("menu.about"), this, &MainWindow::about);
+}
 
-  status_counts_ = new QLabel(this);
-  statusBar()->addWidget(status_counts_, 1);
+void MainWindow::setUiLanguage(AppLanguage language) {
+  if(currentAppLanguage() == language) {
+    return;
+  }
+  setAppLanguage(language);
+  saveAppLanguage();
+  setupMenus();
+  retranslateUi();
+}
+
+void MainWindow::loadUpdateSettings() {
+  QSettings settings(QStringLiteral("NebbieArcane"), QStringLiteral("Izanagi"));
+  check_updates_on_startup_ = settings.value(QString::fromUtf8(kCheckUpdatesKey), true).toBool();
+  last_update_check_ = settings.value(QString::fromUtf8(kLastUpdateCheckKey)).toString();
+  dismissed_update_version_ =
+      settings.value(QString::fromUtf8(kDismissedUpdateVersionKey)).toString();
+}
+
+void MainWindow::saveUpdateSettings() {
+  QSettings settings(QStringLiteral("NebbieArcane"), QStringLiteral("Izanagi"));
+  settings.setValue(QString::fromUtf8(kCheckUpdatesKey), check_updates_on_startup_);
+  settings.setValue(QString::fromUtf8(kLastUpdateCheckKey), last_update_check_);
+  settings.setValue(QString::fromUtf8(kDismissedUpdateVersionKey), dismissed_update_version_);
+}
+
+void MainWindow::scheduleStartupUpdateCheck() {
+  if(!shouldCheckForUpdates(check_updates_on_startup_, false, last_update_check_)) {
+    return;
+  }
+  QTimer::singleShot(3000, this, [this]() {
+    if(update_checker_ == nullptr || network_ == nullptr) {
+      return;
+    }
+    update_checker_->checkForUpdates(*network_, false, this, dismissed_update_version_);
+  });
+}
+
+void MainWindow::checkForUpdates() {
+  if(update_checker_ == nullptr || network_ == nullptr) {
+    return;
+  }
+  update_checker_->checkForUpdates(*network_, true, this, dismissed_update_version_);
+}
+
+void MainWindow::toggleCheckUpdatesOnStartup(bool enabled) {
+  check_updates_on_startup_ = enabled;
+  saveUpdateSettings();
+  if(enabled) {
+    statusBar()->showMessage(appTr("status.updates_on"), 4000);
+  } else {
+    statusBar()->showMessage(appTr("status.updates_off"), 4000);
+  }
+}
+
+void MainWindow::onUpdateCheckFinished(const ReleaseUpdateInfo& info) {
+  if(!info.ok) {
+    return;
+  }
+  last_update_check_ = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+  if(!info.user_dismissed_version.isEmpty()) {
+    dismissed_update_version_ = info.user_dismissed_version;
+  }
+  saveUpdateSettings();
+}
+
+void MainWindow::retranslateUi() {
+  setWindowTitle(izanagiWindowTitle());
+  if(workspace_dock_ != nullptr) {
+    workspace_dock_->setWindowTitle(appTr("ui.workspace"));
+  }
+  if(area_placeholder_dock_ != nullptr) {
+    area_placeholder_dock_->setWindowTitle(appTr("ui.edit_area"));
+  }
+  if(auto* placeholder = findChild<QLabel*>(QStringLiteral("areaPlaceholderLabel"))) {
+    placeholder->setText(appTr("ui.no_area_open"));
+  }
+  if(workspace_table_ != nullptr) {
+    workspace_table_->setHeaderLabels(workspace_column_labels());
+  }
+  if(auto* manage = findChild<QAction*>(QStringLiteral("wsActManage"))) {
+    manage->setText(appTr("ws.manage"));
+    manage->setToolTip(appTr("ws.manage_tip"));
+  }
+  if(auto* neu = findChild<QAction*>(QStringLiteral("wsActNewArea"))) {
+    neu->setText(appTr("ws.new_area"));
+    neu->setToolTip(appTr("ws.new_area_tip"));
+  }
+  if(auto* open = findChild<QAction*>(QStringLiteral("wsActOpenArea"))) {
+    open->setText(appTr("ws.open_area"));
+    open->setToolTip(appTr("ws.open_area_tip"));
+  }
+  if(auto* add = findChild<QAction*>(QStringLiteral("wsActAddArea"))) {
+    add->setText(appTr("ws.add_area"));
+    add->setToolTip(appTr("ws.add_area_tip"));
+  }
+  if(auto* project = findChild<QAction*>(QStringLiteral("wsActNewProject"))) {
+    project->setText(appTr("ws.new_project"));
+  }
+  if(auto* refresh = findChild<QAction*>(QStringLiteral("wsActRefresh"))) {
+    refresh->setText(appTr("ws.refresh"));
+  }
+  updateStatusCounts();
 }
 
 QDockWidget* MainWindow::buildWorkspaceDock() {
-  auto* dock = new QDockWidget(QStringLiteral("Workspace"), this);
+  auto* dock = new QDockWidget(appTr("ui.workspace"), this);
   dock->setObjectName(QStringLiteral("workspaceDock"));
   dock->setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable |
                     QDockWidget::DockWidgetFloatable);
@@ -310,26 +475,30 @@ QDockWidget* MainWindow::buildWorkspaceDock() {
   auto* tb = new QToolBar(container);
   tb->setObjectName(QStringLiteral("workspaceToolbar"));
   tb->setToolButtonStyle(Qt::ToolButtonTextOnly);
-  tb->addAction(QStringLiteral("Gestione..."), this, &MainWindow::manageWorkspaces)
-      ->setToolTip(QStringLiteral("Elenco dei workspace: apri, crea, aggiungi"));
-  tb->addAction(QStringLiteral("Nuova area..."), this, &MainWindow::newArea)
-      ->setToolTip(QStringLiteral("Crea una nuova area dentro questo workspace"));
-  tb->addAction(QStringLiteral("Apri area"), this, &MainWindow::openSelectedWorkspaceArea)
-      ->setToolTip(QStringLiteral("Apre l'area selezionata (oppure doppio clic)"));
-  tb->addAction(QStringLiteral("Aggiungi area..."), this, &MainWindow::addAreaToWorkspace)
-      ->setToolTip(QStringLiteral("Copia nel workspace un'area presa da un'altra cartella"));
-  tb->addAction(QStringLiteral("Nuovo progetto..."), this, &MainWindow::newProject)
-      ->setToolTip(QStringLiteral("Crea un progetto per raggruppare aree (solo organizzazione: "
-                                  "le aree non vengono modificate)"));
-  tb->addAction(QStringLiteral("Aggiorna"), this, [this]() {
-      if(workspace_) {
-        try {
-          loadWorkspace(QString::fromStdString(workspace_->root.string()), false);
-        } catch(const std::exception& e) {
-          QMessageBox::critical(this, "Errore workspace", QString::fromUtf8(e.what()));
-        }
+  auto* manage = tb->addAction(appTr("ws.manage"), this, &MainWindow::manageWorkspaces);
+  manage->setObjectName(QStringLiteral("wsActManage"));
+  manage->setToolTip(appTr("ws.manage_tip"));
+  auto* neu = tb->addAction(appTr("ws.new_area"), this, &MainWindow::newArea);
+  neu->setObjectName(QStringLiteral("wsActNewArea"));
+  neu->setToolTip(appTr("ws.new_area_tip"));
+  auto* open = tb->addAction(appTr("ws.open_area"), this, &MainWindow::openSelectedWorkspaceArea);
+  open->setObjectName(QStringLiteral("wsActOpenArea"));
+  open->setToolTip(appTr("ws.open_area_tip"));
+  auto* add = tb->addAction(appTr("ws.add_area"), this, &MainWindow::addAreaToWorkspace);
+  add->setObjectName(QStringLiteral("wsActAddArea"));
+  add->setToolTip(appTr("ws.add_area_tip"));
+  auto* project = tb->addAction(appTr("ws.new_project"), this, &MainWindow::newProject);
+  project->setObjectName(QStringLiteral("wsActNewProject"));
+  auto* refresh = tb->addAction(appTr("ws.refresh"), this, [this]() {
+    if(workspace_) {
+      try {
+        loadWorkspace(QString::fromStdString(workspace_->root.string()), false);
+      } catch(const std::exception& e) {
+        QMessageBox::critical(this, "Errore workspace", QString::fromUtf8(e.what()));
       }
-    })->setToolTip(QStringLiteral("Rilegge le aree dal disco"));
+    }
+  });
+  refresh->setObjectName(QStringLiteral("wsActRefresh"));
   layout->addWidget(tb);
 
   workspace_table_ = new ws_tree::Tree(container);
@@ -420,11 +589,11 @@ void MainWindow::updateStatusCounts() {
     return;
   }
   auto* panel = activePanel();
-  status_counts_->setText(panel ? panel->countsText() : QStringLiteral("Nessuna area aperta"));
+  status_counts_->setText(panel ? panel->countsText() : appTr("ui.no_area_status"));
 }
 
 void MainWindow::setupWorkspaceColumnsMenu(QMenu* parent_menu) {
-  auto* columns_menu = parent_menu->addMenu(QStringLiteral("Colonne workspace"));
+  auto* columns_menu = parent_menu->addMenu(appTr("menu.workspace_columns"));
   workspace_column_actions_.clear();
   workspace_column_actions_.reserve(kWorkspaceColumnCount);
 
@@ -858,9 +1027,11 @@ void MainWindow::newAreaInWorkspace() {
   auto* zone = new QSpinBox(&dialog);
   zone->setRange(1, 799);
   zone->setValue(std::min(799, max_zone + 1));
+  installSpinBoxWheelGuard(zone);
   auto* top = new QSpinBox(&dialog);
   top->setRange(1, 79999);
   top->setValue(zone->value() * 100 + 99);
+  installSpinBoxWheelGuard(top);
   auto* range_hint = new QLabel(&dialog);
   auto* project = new QComboBox(&dialog);
   project->addItem(QStringLiteral("(nessun progetto)"), QString());
@@ -1163,12 +1334,41 @@ void MainWindow::addAreaToWorkspace() {
 }
 
 void MainWindow::about() {
-  QMessageBox::about(
-      this, "Izanagi",
-      "Izanagi — editor di aree per Nebbie Arcane\n"
-      "Rifacimento cross-platform ispirato a Izanagi di Lavinio Cerquetti.\n"
-      "Formato file allineato al server Nebbie Arcane (db.cpp).\n"
-      "Compilabile su Windows, macOS e Linux (Qt 6 / C++17).");
+  QMessageBox::about(this, appTr("branding.about_title"), izanagiAboutText());
+}
+
+void MainWindow::showColorLegend() {
+  MudColorLegendDialog dialog(this);
+  dialog.exec();
+}
+
+void MainWindow::insertColorCode() {
+  MudColorInsertDialog dialog(this);
+  if(dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  AreaPanel* panel = activePanel();
+  MudColorTextEdit* field = panel != nullptr ? panel->focusedMudField() : nullptr;
+  if(field == nullptr) {
+    statusBar()->showMessage(appTr("status.color_need_field"), 5000);
+    return;
+  }
+  field->insertColorCode(dialog.selectedCode());
+  statusBar()->showMessage(appTr("status.color_inserted", dialog.selectedCode()), 3000);
+}
+
+void MainWindow::normalizeFocusedMudAscii() {
+  AreaPanel* panel = activePanel();
+  MudColorTextEdit* field = panel != nullptr ? panel->focusedMudField() : nullptr;
+  if(field == nullptr) {
+    statusBar()->showMessage(appTr("status.ascii_need_field"), 4000);
+    return;
+  }
+  if(field->normalizeMudAsciiText()) {
+    statusBar()->showMessage(appTr("status.ascii_fixed"), 3000);
+  } else {
+    statusBar()->showMessage(appTr("status.ascii_unchanged"), 3000);
+  }
 }
 
 void MainWindow::openSelectedWorkspaceArea() {
@@ -1177,7 +1377,7 @@ void MainWindow::openSelectedWorkspaceArea() {
   }
   auto* item = workspace_table_->currentItem();
   if(item == nullptr) {
-    statusBar()->showMessage(QStringLiteral("Seleziona prima un'area nell'elenco."), 4000);
+    statusBar()->showMessage(appTr("status.select_area"), 4000);
     return;
   }
   onWorkspaceAreaActivated(item);
@@ -1398,6 +1598,69 @@ void MainWindow::validateActiveArea() {
     panel->validate();
   } else {
     statusBar()->showMessage(QStringLiteral("Nessuna area aperta da validare."), 4000);
+  }
+}
+
+void MainWindow::alignActiveAreaExits() {
+  if(auto* panel = activePanel()) {
+    panel->alignExitDescriptions();
+  } else {
+    statusBar()->showMessage(appTr("tools.need_area"), 4000);
+  }
+}
+
+void MainWindow::syncActiveAreaZoneComments() {
+  if(auto* panel = activePanel()) {
+    panel->syncZoneResetComments();
+  } else {
+    statusBar()->showMessage(appTr("tools.need_area"), 4000);
+  }
+}
+
+void MainWindow::normalizeCurrentRoomAscii() {
+  if(auto* panel = activePanel()) {
+    panel->normalizeCurrentRoomAscii();
+  } else {
+    statusBar()->showMessage(appTr("tools.need_area"), 4000);
+  }
+}
+
+void MainWindow::findDuplicateVnums() {
+  if(!workspace_) {
+    statusBar()->showMessage(appTr("tools.duplicates_need_workspace"), 5000);
+    return;
+  }
+  const eleutheria::DuplicateVnumReport report =
+      eleutheria::find_workspace_duplicate_entity_vnums(workspace_->root);
+  if(report.empty()) {
+    QMessageBox::information(this, appTr("tools.duplicates_title"),
+                             appTr("tools.duplicates_none"));
+    return;
+  }
+  QStringList lines;
+  const auto add_hits = [&lines](const std::vector<eleutheria::DuplicateVnumHit>& hits) {
+    for(const auto& hit : hits) {
+      lines << appTr("tools.duplicates_line", QString::fromStdString(hit.kind),
+                     QString::number(hit.vnum), QString::fromStdString(hit.area_folder));
+    }
+  };
+  add_hits(report.mobiles);
+  add_hits(report.objects);
+
+  QMessageBox box(QMessageBox::Warning, appTr("tools.duplicates_title"),
+                  appTr("tools.duplicates_found",
+                        QString::number(static_cast<qulonglong>(report.mobiles.size())),
+                        QString::number(static_cast<qulonglong>(report.objects.size()))),
+                  QMessageBox::Ok, this);
+  box.setDetailedText(lines.join(QLatin1Char('\n')));
+  box.exec();
+}
+
+void MainWindow::showSpecialProcCatalog() {
+  SpecialProcCatalogDialog dialog(this);
+  if(dialog.exec() == QDialog::Accepted && dialog.saved()) {
+    statusBar()->showMessage(appTr("specials.count", QString::number(dialog.extraNames().size())),
+                             4000);
   }
 }
 

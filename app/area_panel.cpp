@@ -1,17 +1,26 @@
 #include "area_panel.hpp"
 
+#include "app_i18n.hpp"
 #include "editors.hpp"
 #include "exit_dialog.hpp"
 #include "file_dialogs.hpp"
 #include "line_limited_edit.hpp"
+#include "mud_color_list_delegate.hpp"
+#include "mud_color_widgets.hpp"
+#include "special_proc_catalog_dialog.hpp"
+#include "spin_box_wheel_guard.hpp"
+#include "validation_report_ui.hpp"
 
 #include "eleutheria/area_io.hpp"
+#include "eleutheria/area_tools.hpp"
 #include "eleutheria/world.hpp"
 
 #include <QAction>
 #include <QCheckBox>
+#include <QColor>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QSpinBox>
 #include <QFileInfo>
 #include <QFont>
@@ -21,9 +30,15 @@
 #include <QMessageBox>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStringList>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
 
 namespace {
 // Indici delle schede del pannello area (ordine di addTab in buildUi).
@@ -31,6 +46,9 @@ constexpr int kTabZone = 0;
 constexpr int kTabRooms = 1;
 constexpr int kTabMobs = 2;
 constexpr int kTabObjs = 3;
+constexpr int kTabShops = 4;
+constexpr int kTabSpecial = 5;
+constexpr int kTabValidation = 6;
 }  // namespace
 
 AreaPanel::AreaPanel(const eleutheria::Catalog& catalog, eleutheria::Area area,
@@ -41,6 +59,8 @@ AreaPanel::AreaPanel(const eleutheria::Catalog& catalog, eleutheria::Area area,
   room_editor_->setArea(&area_);
   spe_editor_->setArea(&area_);
   spe_editor_->load(area_.specials);
+  shop_editor_->setArea(&area_);
+  shop_editor_->load(area_.shops);
   applyWorkspaceIndexToEditors();
   refreshLists();
   // La scheda Zone e' la prima: mostra subito i dati generali dell'area.
@@ -86,6 +106,7 @@ void AreaPanel::buildUi() {
   toolbar_->addAction(QStringLiteral("+ Stanza"), this, &AreaPanel::addRoom);
   toolbar_->addAction(QStringLiteral("+ Mob"), this, &AreaPanel::addMob);
   toolbar_->addAction(QStringLiteral("+ Oggetto"), this, &AreaPanel::addObj);
+  toolbar_->addAction(appTr("shop.toolbar_add"), this, &AreaPanel::addShop);
   toolbar_->addAction(QStringLiteral("Elimina"), this, &AreaPanel::deleteCurrent);
   toolbar_->addSeparator();
   toolbar_->addAction(QStringLiteral("Chiudi area"), this, &AreaPanel::closeRequested);
@@ -102,6 +123,7 @@ void AreaPanel::buildUi() {
   auto* width_spin = new QSpinBox(fmt_box);
   width_spin->setRange(0, 512);
   width_spin->setSpecialValueText(QStringLiteral("nessun limite"));
+  installSpinBoxWheelGuard(width_spin);
   width_spin->setToolTip(QStringLiteral(
       "Limite caratteri per riga delle descrizioni. Scrivendo si va a capo da soli;\n"
       "cambiando il valore il testo che stai guardando viene reimpaginato.\n"
@@ -133,11 +155,14 @@ void AreaPanel::buildUi() {
   tabs_ = new QTabWidget(this);
   root->addWidget(tabs_, 1);
 
-  auto make_page = [&](QListWidget** list, QWidget* editor) {
+  auto make_page = [&](QListWidget** list, QWidget* editor, bool colored_list) {
     auto* page = new QWidget(this);
     auto* split = new QSplitter(Qt::Horizontal, page);
     *list = new QListWidget(split);
     (*list)->setMinimumWidth(240);
+    if(colored_list) {
+      (*list)->setItemDelegate(new MudColorListDelegate(*list));
+    }
     auto* right = new QWidget(split);
     auto* right_layout = new QVBoxLayout(right);
     right_layout->setContentsMargins(4, 4, 4, 4);
@@ -156,6 +181,7 @@ void AreaPanel::buildUi() {
   obj_editor_ = new ObjEditor(catalog_, this);
   zone_editor_ = new ZoneEditor(this);
   spe_editor_ = new SpeEditor(this);
+  shop_editor_ = new ShopEditor(catalog_, this);
 
   connect(room_editor_, &RoomEditor::areaResetsChanged, this, [this]() {
     markDirty();
@@ -194,11 +220,28 @@ void AreaPanel::buildUi() {
   });
 
   // Ordine: Zone (dati generali dell'area) per prima, poi i contenuti.
-  tabs_->addTab(make_page(&zone_list_, zone_editor_), QStringLiteral("Zone"));
-  tabs_->addTab(make_page(&room_list_, room_editor_), QStringLiteral("Stanze"));
-  tabs_->addTab(make_page(&mob_list_, mob_editor_), QStringLiteral("Mob"));
-  tabs_->addTab(make_page(&obj_list_, obj_editor_), QStringLiteral("Oggetti"));
+  tabs_->addTab(make_page(&zone_list_, zone_editor_, false), QStringLiteral("Zone"));
+  tabs_->addTab(make_page(&room_list_, room_editor_, true), QStringLiteral("Stanze"));
+  tabs_->addTab(make_page(&mob_list_, mob_editor_, true), QStringLiteral("Mob"));
+  tabs_->addTab(make_page(&obj_list_, obj_editor_, true), QStringLiteral("Oggetti"));
+  tabs_->addTab(shop_editor_, appTr("tab.shops"));
   tabs_->addTab(spe_editor_, QStringLiteral("Special"));
+
+  validation_tab_ = new QWidget(this);
+  auto* validation_layout = new QVBoxLayout(validation_tab_);
+  auto* validation_top = new QHBoxLayout;
+  auto* validate_button = new QPushButton(appTr("menu.validate_area"), validation_tab_);
+  validation_summary_ = new QLabel(appTr("validation.hint"), validation_tab_);
+  validation_summary_->setWordWrap(true);
+  validation_top->addWidget(validate_button);
+  validation_top->addWidget(validation_summary_, 1);
+  validation_layout->addLayout(validation_top);
+  validation_list_ = new QListWidget(validation_tab_);
+  validation_layout->addWidget(validation_list_, 1);
+  tabs_->addTab(validation_tab_, appTr("tab.validation"));
+  connect(validate_button, &QPushButton::clicked, this, &AreaPanel::validate);
+  connect(validation_list_, &QListWidget::itemDoubleClicked, this,
+          &AreaPanel::onValidationIssueActivated);
 
   connect(room_list_, &QListWidget::currentRowChanged, this, &AreaPanel::onRoomSelected);
   connect(mob_list_, &QListWidget::currentRowChanged, this, &AreaPanel::onMobSelected);
@@ -230,6 +273,7 @@ void AreaPanel::buildUi() {
     }
   });
   connect(spe_editor_, &SpeEditor::edited, this, &AreaPanel::onSpeEdited);
+  connect(shop_editor_, &ShopEditor::edited, this, &AreaPanel::onShopEdited);
 }
 
 void AreaPanel::setWorkspaceIndex(eleutheria::WorkspaceEntityIndex* index, bool ready) {
@@ -254,6 +298,8 @@ void AreaPanel::applyWorkspaceIndexToEditors() {
   room_editor_->setWorkspaceIndex(idx, folder);
   spe_editor_->setWorkspaceIndex(idx, folder);
   spe_editor_->setArea(&area_);
+  shop_editor_->setWorkspaceIndex(idx, folder);
+  shop_editor_->setArea(&area_);
 }
 
 QString AreaPanel::countsText() const {
@@ -265,6 +311,19 @@ QString AreaPanel::countsText() const {
       .arg(area_.zones.size())
       .arg(area_.shops.size())
       .arg(area_.specials.size());
+}
+
+MudColorTextEdit* AreaPanel::focusedMudField() const {
+  if(auto* f = room_editor_->focusedMudField()) {
+    return f;
+  }
+  if(auto* f = mob_editor_->focusedMudField()) {
+    return f;
+  }
+  if(auto* f = obj_editor_->focusedMudField()) {
+    return f;
+  }
+  return shop_editor_->focusedMudField();
 }
 
 void AreaPanel::refreshLists() {
@@ -281,19 +340,23 @@ void AreaPanel::refreshLists() {
   }
 
   for(const auto& [vnum, room] : area_.rooms) {
-    auto* item = new QListWidgetItem(QString::fromStdString(eleutheria::room_list_label(room)));
-    item->setData(Qt::UserRole, QVariant::fromValue(static_cast<qint64>(vnum)));
-    item->setToolTip(QString::fromStdString(room.name));
+    auto* item = new QListWidgetItem;
+    setMudListItemData(item, static_cast<long>(vnum), room.name);
+    item->setToolTip(QString::fromStdString(eleutheria::strip_mud_colors(room.name)));
     room_list_->addItem(item);
   }
   for(const auto& [vnum, mob] : area_.mobiles) {
-    auto* item = new QListWidgetItem(QString::fromStdString(eleutheria::mob_list_label(mob)));
-    item->setData(Qt::UserRole, QVariant::fromValue(static_cast<qint64>(vnum)));
+    auto* item = new QListWidgetItem;
+    const std::string label =
+        mob.short_descr.empty() ? mob.name : mob.short_descr;
+    setMudListItemData(item, static_cast<long>(vnum), label);
     mob_list_->addItem(item);
   }
   for(const auto& [vnum, obj] : area_.objects) {
-    auto* item = new QListWidgetItem(QString::fromStdString(eleutheria::obj_list_label(obj)));
-    item->setData(Qt::UserRole, QVariant::fromValue(static_cast<qint64>(vnum)));
+    auto* item = new QListWidgetItem;
+    const std::string label =
+        obj.short_description.empty() ? obj.name : obj.short_description;
+    setMudListItemData(item, static_cast<long>(vnum), label);
     obj_list_->addItem(item);
   }
   for(const auto& [num, zone] : area_.zones) {
@@ -389,40 +452,225 @@ void AreaPanel::validate() {
   applyCurrentEditor();
   applyWorkspaceIndexToEditors();
   const auto* idx = workspace_index_ready_ ? workspace_index_ : nullptr;
-  const auto issues = eleutheria::validate_area(area_, idx);
-  if(issues.empty()) {
-    QMessageBox::information(this, QStringLiteral("Validazione"),
-                             QStringLiteral("Nessun problema rilevato."));
+  eleutheria::ValidationOptions options;
+  options.max_line_length = MudTextFormat::instance().maxLength();
+  for(const QString& name : loadExtraSpecialProcList()) {
+    options.known_special_procs.insert(name.toStdString());
+  }
+  // Se il catalogo extra e' vuoto non segnalare "sconosciuto": evita rumore.
+  // Con almeno una voce, le special devono essere in lista (o aggiunte dal menu).
+  const eleutheria::ValidationReport report =
+      eleutheria::validate_area_report(area_, idx, options);
+  showValidation(report);
+}
+
+void AreaPanel::showValidation(const eleutheria::ValidationReport& report) {
+  validation_issues_ = report.issues;
+  validation_list_->clear();
+
+  if(validation_issues_.empty()) {
+    validation_list_->addItem(appTr("validation.none"));
+    validation_summary_->setText(appTr("validation.none"));
+  } else {
+    std::map<std::string, std::vector<std::size_t>> indices_by_kind;
+    for(std::size_t i = 0; i < validation_issues_.size(); ++i) {
+      indices_by_kind[validation_issues_[i].kind].push_back(i);
+    }
+
+    auto* summary = new QListWidgetItem(
+        appTr("validation.summary_list",
+              QString::number(static_cast<qulonglong>(report.error_count())),
+              QString::number(static_cast<qulonglong>(report.warning_count())),
+              QString::number(static_cast<qulonglong>(report.info_count()))));
+    summary->setFlags(Qt::NoItemFlags);
+    validation_list_->addItem(summary);
+    validation_summary_->setText(summary->text());
+
+    std::vector<std::string> kinds;
+    kinds.reserve(indices_by_kind.size());
+    for(const auto& [kind, _] : indices_by_kind) {
+      kinds.push_back(kind);
+    }
+    const auto kind_key = [](const std::string& kind) {
+      static const char* order[] = {"english_text", "room", "mob", "obj",
+                                    "zone",         "shop", "spe", "reset"};
+      for(int i = 0; i < static_cast<int>(sizeof(order) / sizeof(order[0])); ++i) {
+        if(kind == order[i]) {
+          return i;
+        }
+      }
+      return 1000;
+    };
+    std::sort(kinds.begin(), kinds.end(), [&](const std::string& a, const std::string& b) {
+      const int ka = kind_key(a);
+      const int kb = kind_key(b);
+      if(ka != kb) {
+        return ka < kb;
+      }
+      return a < b;
+    });
+
+    for(const std::string& kind : kinds) {
+      const auto& indices = indices_by_kind[kind];
+      auto* header = new QListWidgetItem(
+          QStringLiteral("— %1 (%2) —")
+              .arg(validationCategoryTitle(kind))
+              .arg(static_cast<qlonglong>(indices.size())));
+      header->setFlags(Qt::NoItemFlags);
+      QFont header_font = header->font();
+      header_font.setBold(true);
+      header->setFont(header_font);
+      validation_list_->addItem(header);
+
+      for(std::size_t i : indices) {
+        const auto& issue = validation_issues_[i];
+        const char* level =
+            issue.severity == eleutheria::ValidationIssue::Severity::Error   ? "ERRORE"
+            : issue.severity == eleutheria::ValidationIssue::Severity::Warning ? "AVVISO"
+                                                                               : "INFO";
+        QString text = QStringLiteral("[%1] %2")
+                           .arg(QString::fromUtf8(level), QString::fromStdString(issue.message));
+        if(issue.vnum >= 0) {
+          text += QStringLiteral(" (#%1)").arg(issue.vnum);
+        }
+        auto* item = new QListWidgetItem(text, validation_list_);
+        item->setData(Qt::UserRole, static_cast<qlonglong>(i));
+        if(issue.severity == eleutheria::ValidationIssue::Severity::Error) {
+          item->setForeground(Qt::red);
+        } else if(issue.severity == eleutheria::ValidationIssue::Severity::Warning) {
+          item->setForeground(QColor(180, 120, 0));
+        } else {
+          item->setForeground(QColor(90, 90, 90));
+        }
+      }
+    }
+  }
+
+  tabs_->setCurrentWidget(validation_tab_);
+
+  showValidationReportDialog(this, report, appTr("validation.title"),
+                             appTr("validation.report_context"), base_path_,
+                             editorValidationLogPath());
+
+  if(report.ok()) {
+    if(report.warning_count() + report.info_count() > 0) {
+      emit statusMessage(
+          appTr("validation.status_ok_warn",
+                QString::number(
+                    static_cast<qulonglong>(report.warning_count() + report.info_count()))),
+          5000);
+    } else {
+      emit statusMessage(appTr("validation.status_ok"), 4000);
+    }
+  } else {
+    emit statusMessage(
+        appTr("validation.status_errors",
+              QString::number(static_cast<qulonglong>(report.error_count()))),
+        6000);
+  }
+}
+
+void AreaPanel::onValidationIssueActivated(QListWidgetItem* item) {
+  if(item == nullptr) {
     return;
   }
-  QString msg;
-  int infos = 0;
-  int warnings = 0;
-  for(const auto& issue : issues) {
-    const char* sev =
-        issue.severity == eleutheria::ValidationIssue::Severity::Info      ? "info"
-        : issue.severity == eleutheria::ValidationIssue::Severity::Warning ? "warn"
-                                                                           : "err";
-    if(issue.severity == eleutheria::ValidationIssue::Severity::Info) {
-      ++infos;
-    } else {
-      ++warnings;
+  const int index = static_cast<int>(item->data(Qt::UserRole).toLongLong());
+  if(index < 0 || index >= static_cast<int>(validation_issues_.size())) {
+    return;
+  }
+  navigateToIssue(validation_issues_[static_cast<std::size_t>(index)]);
+}
+
+void AreaPanel::navigateToIssue(const eleutheria::ValidationIssue& issue) {
+  applyCurrentEditor();
+  if(issue.kind == "room") {
+    if(!selectRoomByVnum(issue.vnum)) {
+      tabs_->setCurrentIndex(kTabRooms);
     }
-    msg += QString("[%1 %2 #%3] %4\n")
-               .arg(QString::fromUtf8(sev))
-               .arg(QString::fromStdString(issue.kind))
-               .arg(issue.vnum)
-               .arg(QString::fromStdString(issue.message));
+    return;
   }
-  if(warnings == 0) {
-    QMessageBox::information(
-        this, QStringLiteral("Validazione"),
-        QStringLiteral("Solo avvisi informativi (%1), nessun errore bloccante.\n\n%2")
-            .arg(infos)
-            .arg(msg));
-  } else {
-    QMessageBox::warning(this, QStringLiteral("Validazione"), msg);
+  if(issue.kind == "mob") {
+    if(!selectMobByVnum(issue.vnum)) {
+      tabs_->setCurrentIndex(kTabMobs);
+    }
+    return;
   }
+  if(issue.kind == "obj" || issue.kind == "object") {
+    if(!selectObjByVnum(issue.vnum)) {
+      tabs_->setCurrentIndex(kTabObjs);
+    }
+    return;
+  }
+  if(issue.kind == "zone" || issue.kind == "reset") {
+    if(!selectZoneByNum(static_cast<int>(issue.vnum))) {
+      tabs_->setCurrentIndex(kTabZone);
+    }
+    return;
+  }
+  if(issue.kind == "shop") {
+    // issue.vnum = keeper del negozio (chiave della mappa shops).
+    if(!selectShopByKeeper(issue.vnum)) {
+      tabs_->setCurrentIndex(kTabShops);
+    }
+    return;
+  }
+  if(issue.kind == "spe" || issue.kind == "special") {
+    tabs_->setCurrentIndex(kTabSpecial);
+    return;
+  }
+}
+
+bool AreaPanel::selectRoomByVnum(std::int64_t vnum) {
+  if(!area_.rooms.count(vnum)) {
+    return false;
+  }
+  current_room_ = vnum;
+  tabs_->setCurrentIndex(kTabRooms);
+  refreshLists();
+  room_editor_->setArea(&area_);
+  room_editor_->load(area_.rooms.at(vnum));
+  return true;
+}
+
+bool AreaPanel::selectMobByVnum(std::int64_t vnum) {
+  if(!area_.mobiles.count(vnum)) {
+    return false;
+  }
+  current_mob_ = vnum;
+  tabs_->setCurrentIndex(kTabMobs);
+  refreshLists();
+  mob_editor_->load(area_.mobiles.at(vnum));
+  return true;
+}
+
+bool AreaPanel::selectObjByVnum(std::int64_t vnum) {
+  if(!area_.objects.count(vnum)) {
+    return false;
+  }
+  current_obj_ = vnum;
+  tabs_->setCurrentIndex(kTabObjs);
+  refreshLists();
+  obj_editor_->load(area_.objects.at(vnum));
+  return true;
+}
+
+bool AreaPanel::selectShopByKeeper(std::int64_t keeper) {
+  if(!area_.shops.count(keeper)) {
+    return false;
+  }
+  tabs_->setCurrentIndex(kTabShops);
+  return shop_editor_->selectShop(keeper);
+}
+
+bool AreaPanel::selectZoneByNum(int zone_num) {
+  if(!area_.zones.count(zone_num)) {
+    return false;
+  }
+  current_zone_ = zone_num;
+  tabs_->setCurrentIndex(kTabZone);
+  refreshLists();
+  zone_editor_->load(area_.zones.at(zone_num));
+  return true;
 }
 
 void AreaPanel::applyCurrentEditor() {
@@ -481,6 +729,19 @@ void AreaPanel::applyCurrentEditor() {
     area_.zones[zone.number] = zone;
   }
   area_.specials = spe_editor_->save();
+  area_.shops = shop_editor_->save();
+}
+
+void AreaPanel::onShopEdited() {
+  area_.shops = shop_editor_->save();
+  area_.shops_dirty = true;
+  markDirty();
+}
+
+void AreaPanel::addShop() {
+  applyCurrentEditor();
+  tabs_->setCurrentIndex(kTabShops);
+  shop_editor_->addShop();
 }
 
 void AreaPanel::onSpeEdited() {
@@ -618,6 +879,9 @@ void AreaPanel::deleteCurrent() {
     area_.objects.erase(*current_obj_);
     current_obj_.reset();
     obj_editor_->clear();
+  } else if(tab == kTabShops) {
+    shop_editor_->removeSelected();  // chiede conferma ed emette edited()
+    return;
   } else if(tab == kTabZone && current_zone_) {
     area_.dirty_zones.erase(*current_zone_);
     area_.zones.erase(*current_zone_);
@@ -646,4 +910,81 @@ bool AreaPanel::applyExternalExit(std::int64_t room, int dir, const eleutheria::
   markDirty();
   emit titleChanged();
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Strumenti (menu Strumenti)
+// ---------------------------------------------------------------------------
+
+void AreaPanel::reloadSelectedEditors() {
+  // Dopo un'operazione che tocca direttamente area_: riallinea i moduli aperti, cosi' il
+  // prossimo applyCurrentEditor() non riscrive i valori vecchi.
+  if(current_room_ && area_.rooms.count(*current_room_)) {
+    room_editor_->setArea(&area_);
+    room_editor_->load(area_.rooms.at(*current_room_));
+  }
+  if(current_zone_ && area_.zones.count(*current_zone_)) {
+    zone_editor_->load(area_.zones.at(*current_zone_));
+  }
+}
+
+void AreaPanel::alignExitDescriptions() {
+  applyCurrentEditor();
+  const eleutheria::ExitAlignmentReport report =
+      eleutheria::align_all_inbound_exit_descriptions(area_);
+  if(report.exits_aligned > 0) {
+    reloadSelectedEditors();
+    markDirty();
+  }
+
+  const QString summary =
+      appTr("tools.align_exits_result")
+          .arg(QString::number(static_cast<qulonglong>(report.exits_checked)),
+               QString::number(static_cast<qulonglong>(report.exits_aligned)),
+               QString::number(static_cast<qulonglong>(report.exits_already_ok)),
+               QString::number(static_cast<qulonglong>(report.exits_missing_destination)));
+  emit statusMessage(summary, 6000);
+
+  if(report.changes.empty()) {
+    return;
+  }
+  QStringList lines;
+  constexpr std::size_t kMaxLines = 300;
+  for(std::size_t i = 0; i < report.changes.size() && i < kMaxLines; ++i) {
+    const auto& c = report.changes[i];
+    lines << QStringLiteral("#%1 -> #%2 (dir %3): \"%4\" => \"%5\"")
+                 .arg(c.from_vnum)
+                 .arg(c.to_vnum)
+                 .arg(c.direction)
+                 .arg(QString::fromStdString(c.old_description),
+                      QString::fromStdString(c.new_description));
+  }
+  if(report.changes.size() > kMaxLines) {
+    lines << QStringLiteral("...");
+  }
+  QMessageBox box(QMessageBox::Information, appTr("tools.align_exits_title"), summary, QMessageBox::Ok,
+                  this);
+  box.setDetailedText(lines.join(QLatin1Char('\n')));
+  box.exec();
+}
+
+void AreaPanel::syncZoneResetComments() {
+  applyCurrentEditor();
+  const bool changed = eleutheria::sync_all_zone_reset_comments(area_);
+  if(changed) {
+    reloadSelectedEditors();
+    markDirty();
+  }
+  emit statusMessage(changed ? appTr("tools.zone_comments_synced")
+                             : appTr("tools.zone_comments_ok"),
+                     5000);
+}
+
+void AreaPanel::normalizeCurrentRoomAscii() {
+  if(!current_room_) {
+    emit statusMessage(appTr("tools.need_room"), 4000);
+    return;
+  }
+  const bool changed = room_editor_->normalizeMudAsciiAllFields();
+  emit statusMessage(changed ? appTr("status.ascii_fixed") : appTr("status.ascii_unchanged"), 4000);
 }

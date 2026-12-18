@@ -1,11 +1,16 @@
 #include "editors.hpp"
 
+#include "mud_color_widgets.hpp"
+
+#include "app_i18n.hpp"
 #include "exit_dialog.hpp"
 #include "extra_desc_editor.hpp"
 #include "flag_editor.hpp"
 #include "line_limited_edit.hpp"
+#include "mud_color_list_delegate.hpp"
 
 #include "eleutheria/mob_damage_estimate.hpp"
+#include "eleutheria/mud_text.hpp"
 #include "eleutheria/workspace_index.hpp"
 #include "eleutheria/world.hpp"
 
@@ -432,7 +437,8 @@ RoomEditor::RoomEditor(const eleutheria::Catalog& catalog, QWidget* parent)
 
   auto* head = new QFormLayout();
   vnum_ = make_num_edit(summary_page);
-  name_ = new QLineEdit(summary_page);
+  name_ = new MudColorTextEdit(summary_page);
+  configureMudSingleLineField(name_);
   flags_summary_ = new QLineEdit(summary_page);
   flags_summary_->setReadOnly(true);
   head->addRow(QStringLiteral("Vnum"), vnum_);
@@ -486,7 +492,7 @@ RoomEditor::RoomEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   form->addRow(QStringLiteral("Settore"), sector_);
   room_layout->addLayout(form);
 
-  description_ = new LineLimitedPlainTextEdit(room_page);
+  description_ = new MudColorTextEdit(room_page);
   configure_mud_text_field(description_);
   description_->setAutoWrap(true);
   description_->setPlaceholderText(QStringLiteral("Descrizione stanza"));
@@ -602,8 +608,8 @@ RoomEditor::RoomEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   auto* bright_box = new QGroupBox(QStringLiteral("Bright (tag L)"), adv_page);
   auto* bright_layout = new QVBoxLayout(bright_box);
   bright_enable_ = new QCheckBox(QStringLiteral("Scrivi descrizioni bright"), bright_box);
-  bright_night_ = new LineLimitedPlainTextEdit(bright_box);
-  bright_day_ = new LineLimitedPlainTextEdit(bright_box);
+  bright_night_ = new MudColorTextEdit(bright_box);
+  bright_day_ = new MudColorTextEdit(bright_box);
   configure_mud_text_field(bright_night_);
   configure_mud_text_field(bright_day_);
   bright_night_->setAutoWrap(true);
@@ -636,8 +642,8 @@ RoomEditor::RoomEditor(const eleutheria::Catalog& catalog, QWidget* parent)
     emit edited();
   };
   connect(vnum_, &QLineEdit::textChanged, this, notify);
-  connect(name_, &QLineEdit::textChanged, this, notify);
-  connect(description_, &QPlainTextEdit::textChanged, this, notify);
+  connect(name_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(description_, &MudColorTextEdit::storageTextChanged, this, notify);
   connect(zone_hint_, &QLineEdit::textChanged, this, notify);
   connect(sector_, qOverload<int>(&QComboBox::currentIndexChanged), this, notify);
   connect(flags_, &FlagEditor::valueChanged, this, [this, notify]() {
@@ -655,8 +661,8 @@ RoomEditor::RoomEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   connect(tunnel_enable_, &QCheckBox::toggled, this, notify);
   connect(moblim_, &QLineEdit::textChanged, this, notify);
   connect(bright_enable_, &QCheckBox::toggled, this, notify);
-  connect(bright_night_, &QPlainTextEdit::textChanged, this, notify);
-  connect(bright_day_, &QPlainTextEdit::textChanged, this, notify);
+  connect(bright_night_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(bright_day_, &MudColorTextEdit::storageTextChanged, this, notify);
 }
 
 void RoomEditor::setMaxLineLength(int max_length) {
@@ -672,6 +678,79 @@ void RoomEditor::setMaxLineLength(int max_length) {
   if(bright_day_ != nullptr) {
     bright_day_->setMaxLineLength(max_length);
   }
+}
+
+MudColorTextEdit* RoomEditor::focusedMudField() const {
+  const auto pick = [](MudColorTextEdit* field) -> MudColorTextEdit* {
+    return field != nullptr && field->hasFocus() ? field : nullptr;
+  };
+  if(auto* f = pick(name_)) {
+    return f;
+  }
+  if(auto* f = pick(description_)) {
+    return f;
+  }
+  if(auto* f = pick(bright_night_)) {
+    return f;
+  }
+  return pick(bright_day_);
+}
+
+bool RoomEditor::normalizeMudAsciiAllFields() {
+  bool changed = false;
+  bool needs_edited_signal = false;
+
+  // I campi MudColorTextEdit emettono da soli storageTextChanged -> edited().
+  for(MudColorTextEdit* field : {name_, description_, bright_night_, bright_day_}) {
+    if(field != nullptr && field->normalizeMudAsciiText()) {
+      changed = true;
+    }
+  }
+
+  const auto fix = [](const std::string& text, bool* touched) {
+    std::string fixed = eleutheria::normalize_mud_ascii_text(text);
+    if(fixed != text) {
+      *touched = true;
+    }
+    return fixed;
+  };
+
+  if(extras_ != nullptr) {
+    auto extras = extras_->extras();
+    bool extras_changed = false;
+    for(auto& extra : extras) {
+      extra.keywords = fix(extra.keywords, &extras_changed);
+      extra.description = fix(extra.description, &extras_changed);
+    }
+    if(extras_changed) {
+      extras_->setExtras(extras);
+      changed = true;
+      needs_edited_signal = true;
+    }
+  }
+
+  if(exits_ != nullptr) {
+    for(int row = 0; row < exits_->rowCount(); ++row) {
+      for(const int col : {4, 5}) {  // keywords, descrizione generale
+        auto* item = exits_->item(row, col);
+        if(item == nullptr) {
+          continue;
+        }
+        bool touched = false;
+        const std::string fixed = fix(item->text().toStdString(), &touched);
+        if(touched) {
+          item->setText(QString::fromStdString(fixed));
+          changed = true;
+          needs_edited_signal = true;
+        }
+      }
+    }
+  }
+
+  if(needs_edited_signal && !loading_) {
+    emit edited();
+  }
+  return changed;
 }
 
 void RoomEditor::setArea(eleutheria::Area* area) { area_ = area; }
@@ -886,8 +965,8 @@ void RoomEditor::load(const eleutheria::Room& room) {
   description_->blockSignals(true);
   const QSignalBlocker bflags(flags_);
   set_num(vnum_, room.vnum);
-  name_->setText(QString::fromStdString(eleutheria::strip_mud_colors(room.name)));
-  description_->setPlainText(QString::fromStdString(room.description));
+  name_->setStorageText(QString::fromStdString(room.name));
+  description_->setStorageText(QString::fromStdString(room.description));
   set_num(zone_hint_, room.zone_hint);
   flags_->setValue(static_cast<std::uint64_t>(room.room_flags));
   flags_summary_->setText(flagNames(static_cast<std::uint64_t>(room.room_flags)));
@@ -928,8 +1007,8 @@ void RoomEditor::load(const eleutheria::Room& room) {
   tunnel_enable_->setChecked(room.has_tunnel_limit);
   set_num(moblim_, room.moblim < 1 ? 1 : room.moblim);
   bright_enable_->setChecked(room.has_bright);
-  bright_night_->setPlainText(QString::fromStdString(room.bright_night));
-  bright_day_->setPlainText(QString::fromStdString(room.bright_day));
+  bright_night_->setStorageText(QString::fromStdString(room.bright_night));
+  bright_day_->setStorageText(QString::fromStdString(room.bright_day));
   rebuildSummary();
 }
 
@@ -1306,8 +1385,8 @@ void RoomEditor::removeSelectedReset() {
 eleutheria::Room RoomEditor::save(const eleutheria::Room* previous) const {
   eleutheria::Room room = previous ? *previous : eleutheria::Room{};
   room.vnum = num_i64(vnum_);
-  room.name = name_->text().toStdString();
-  room.description = description_->toPlainText().toStdString();
+  room.name = name_->storageText().toStdString();
+  room.description = description_->storageText().toStdString();
   room.zone_hint = num_i64(zone_hint_);
   room.room_flags = static_cast<std::int64_t>(flags_->value());
   room.sector_type = combo_value(sector_);
@@ -1352,8 +1431,8 @@ eleutheria::Room RoomEditor::save(const eleutheria::Room* previous) const {
   room.has_tunnel_limit = tunnel_enable_->isChecked();
   room.moblim = num_i64(moblim_);
   room.has_bright = bright_enable_->isChecked();
-  room.bright_night = bright_night_->toPlainText().toStdString();
-  room.bright_day = bright_day_->toPlainText().toStdString();
+  room.bright_night = bright_night_->storageText().toStdString();
+  room.bright_day = bright_day_->storageText().toStdString();
   return room;
 }
 
@@ -1373,8 +1452,10 @@ MobEditor::MobEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   auto* data_layout = new QVBoxLayout(data_page);
   auto* form = new QFormLayout();
   vnum_ = make_num_edit(data_page);
-  name_ = new QLineEdit(data_page);
-  short_ = new QLineEdit(data_page);
+  name_ = new MudColorTextEdit(data_page);
+  short_ = new MudColorTextEdit(data_page);
+  configureMudSingleLineField(name_);
+  configureMudSingleLineField(short_);
   letter_ = new QComboBox(data_page);
   fill_mob_letter_combo(letter_);
   alignment_ = make_num_edit(data_page);
@@ -1439,10 +1520,10 @@ MobEditor::MobEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   // --- Testi ---
   auto* text_page = new QWidget(tabs_);
   auto* text_layout = new QVBoxLayout(text_page);
-  long_ = new LineLimitedPlainTextEdit(text_page);
-  description_ = new LineLimitedPlainTextEdit(text_page);
-  sounds_ = new LineLimitedPlainTextEdit(text_page);
-  distant_sounds_ = new LineLimitedPlainTextEdit(text_page);
+  long_ = new MudColorTextEdit(text_page);
+  description_ = new MudColorTextEdit(text_page);
+  sounds_ = new MudColorTextEdit(text_page);
+  distant_sounds_ = new MudColorTextEdit(text_page);
   configure_mud_text_field(long_);
   configure_mud_text_field(description_);
   description_->setAutoWrap(true);
@@ -1516,8 +1597,12 @@ MobEditor::MobEditor(const eleutheria::Catalog& catalog, QWidget* parent)
     updateDamageEstimate();
     emit edited();
   };
-  connect(name_, &QLineEdit::textChanged, this, notify);
-  connect(short_, &QLineEdit::textChanged, this, notify);
+  connect(name_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(short_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(long_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(description_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(sounds_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(distant_sounds_, &MudColorTextEdit::storageTextChanged, this, notify);
   connect(act_, &FlagEditor::valueChanged, this, notify);
   connect(affect_, &FlagEditor::valueChanged, this, notify);
   connect(letter_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, notify](int) {
@@ -1599,9 +1684,9 @@ void MobEditor::updateDamageEstimate() {
     return;
   }
 
-  QString mob_label = short_->text().trimmed();
+  QString mob_label = short_->storageText().trimmed();
   if(mob_label.isEmpty()) {
-    mob_label = name_->text().trimmed();
+    mob_label = name_->storageText().trimmed();
   }
   if(mob_label.isEmpty()) {
     mob_label = QStringLiteral("(nuovo mob)");
@@ -1692,6 +1777,28 @@ void MobEditor::setMaxLineLength(int max_length) {
   }
 }
 
+MudColorTextEdit* MobEditor::focusedMudField() const {
+  const auto pick = [](MudColorTextEdit* field) -> MudColorTextEdit* {
+    return field != nullptr && field->hasFocus() ? field : nullptr;
+  };
+  if(auto* f = pick(name_)) {
+    return f;
+  }
+  if(auto* f = pick(short_)) {
+    return f;
+  }
+  if(auto* f = pick(long_)) {
+    return f;
+  }
+  if(auto* f = pick(description_)) {
+    return f;
+  }
+  if(auto* f = pick(sounds_)) {
+    return f;
+  }
+  return pick(distant_sounds_);
+}
+
 void MobEditor::clear() { load(eleutheria::Mobile{}); }
 
 void MobEditor::load(const eleutheria::Mobile& mob) {
@@ -1704,10 +1811,10 @@ void MobEditor::load(const eleutheria::Mobile& mob) {
   const QSignalBlocker b6(m_immune_);
   const QSignalBlocker b7(susc_);
   set_num(vnum_, mob.vnum);
-  name_->setText(QString::fromStdString(mob.name));
-  short_->setText(QString::fromStdString(mob.short_descr));
-  long_->setPlainText(QString::fromStdString(mob.long_descr));
-  description_->setPlainText(QString::fromStdString(mob.description));
+  name_->setStorageText(QString::fromStdString(mob.name));
+  short_->setStorageText(QString::fromStdString(mob.short_descr));
+  long_->setStorageText(QString::fromStdString(mob.long_descr));
+  description_->setStorageText(QString::fromStdString(mob.description));
   act_->setValue(static_cast<std::uint64_t>(mob.act));
   affect_->setValue(static_cast<std::uint64_t>(mob.affected_by));
   set_num(alignment_, mob.alignment);
@@ -1737,8 +1844,8 @@ void MobEditor::load(const eleutheria::Mobile& mob) {
   immune_->setValue(static_cast<std::uint64_t>(mob.immune));
   m_immune_->setValue(static_cast<std::uint64_t>(mob.m_immune));
   susc_->setValue(static_cast<std::uint64_t>(mob.susc));
-  sounds_->setPlainText(QString::fromStdString(mob.sounds));
-  distant_sounds_->setPlainText(QString::fromStdString(mob.distant_sounds));
+  sounds_->setStorageText(QString::fromStdString(mob.sounds));
+  distant_sounds_->setStorageText(QString::fromStdString(mob.distant_sounds));
   updateTypeDependentUi();
   updateExpHint();
   updateDamageEstimate();
@@ -1747,10 +1854,10 @@ void MobEditor::load(const eleutheria::Mobile& mob) {
 eleutheria::Mobile MobEditor::save(const eleutheria::Mobile* previous) const {
   eleutheria::Mobile mob = previous ? *previous : eleutheria::Mobile{};
   mob.vnum = num_i64(vnum_);
-  mob.name = name_->text().toStdString();
-  mob.short_descr = short_->text().toStdString();
-  mob.long_descr = long_->toPlainText().toStdString();
-  mob.description = description_->toPlainText().toStdString();
+  mob.name = name_->storageText().toStdString();
+  mob.short_descr = short_->storageText().toStdString();
+  mob.long_descr = long_->storageText().toStdString();
+  mob.description = description_->storageText().toStdString();
   mob.act = static_cast<std::int64_t>(act_->value());
   mob.affected_by = static_cast<std::int64_t>(affect_->value());
   mob.alignment = num_i64(alignment_);
@@ -1791,8 +1898,8 @@ eleutheria::Mobile MobEditor::save(const eleutheria::Mobile* previous) const {
   mob.immune = static_cast<std::int64_t>(immune_->value());
   mob.m_immune = static_cast<std::int64_t>(m_immune_->value());
   mob.susc = static_cast<std::int64_t>(susc_->value());
-  mob.sounds = sounds_->toPlainText().toStdString();
-  mob.distant_sounds = distant_sounds_->toPlainText().toStdString();
+  mob.sounds = sounds_->storageText().toStdString();
+  mob.distant_sounds = distant_sounds_->storageText().toStdString();
   return mob;
 }
 
@@ -1808,8 +1915,10 @@ ObjEditor::ObjEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   auto* data_layout = new QVBoxLayout(data_page);
   auto* identity = new QFormLayout();
   vnum_ = make_num_edit(data_page);
-  name_ = new QLineEdit(data_page);
-  short_ = new QLineEdit(data_page);
+  name_ = new MudColorTextEdit(data_page);
+  short_ = new MudColorTextEdit(data_page);
+  configureMudSingleLineField(name_);
+  configureMudSingleLineField(short_);
   type_ = new QComboBox(data_page);
   fill_named(type_, catalog_.item_types());
   identity->addRow(QStringLiteral("Vnum"), vnum_);
@@ -1845,8 +1954,8 @@ ObjEditor::ObjEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   // --- Testi ---
   auto* text_page = new QWidget(tabs_);
   auto* text_layout = new QVBoxLayout(text_page);
-  description_ = new LineLimitedPlainTextEdit(text_page);
-  action_ = new LineLimitedPlainTextEdit(text_page);
+  description_ = new MudColorTextEdit(text_page);
+  action_ = new MudColorTextEdit(text_page);
   configure_mud_text_field(description_);
   configure_mud_text_field(action_);
   description_->setPlaceholderText(QStringLiteral("Descrizione a terra (long)"));
@@ -1910,8 +2019,8 @@ ObjEditor::ObjEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   obj_extra_split->addWidget(make_section(extra_page, QStringLiteral("Extra description"), extras_));
   connect(extras_, &ExtraDescListEditor::edited, this, [this]() { notifyEdited(); });
   forbidden_enable_ = new QCheckBox(QStringLiteral("Scrivi blocco P (forbidden)"), extra_page);
-  forbidden_char_ = new LineLimitedPlainTextEdit(extra_page);
-  forbidden_room_ = new LineLimitedPlainTextEdit(extra_page);
+  forbidden_char_ = new MudColorTextEdit(extra_page);
+  forbidden_room_ = new MudColorTextEdit(extra_page);
   configure_mud_text_field(forbidden_char_);
   configure_mud_text_field(forbidden_room_);
   auto* forbidden_box = new QWidget(extra_page);
@@ -1929,8 +2038,8 @@ ObjEditor::ObjEditor(const eleutheria::Catalog& catalog, QWidget* parent)
 
   auto notify = [this]() { notifyEdited(); };
   connect(vnum_, &QLineEdit::textChanged, this, notify);
-  connect(name_, &QLineEdit::textChanged, this, notify);
-  connect(short_, &QLineEdit::textChanged, this, notify);
+  connect(name_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(short_, &MudColorTextEdit::storageTextChanged, this, notify);
   connect(type_, qOverload<int>(&QComboBox::currentIndexChanged), this, notify);
   connect(v0_, &QLineEdit::textChanged, this, notify);
   connect(v1_, &QLineEdit::textChanged, this, notify);
@@ -1939,15 +2048,15 @@ ObjEditor::ObjEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   connect(weight_, &QLineEdit::textChanged, this, notify);
   connect(cost_, &QLineEdit::textChanged, this, notify);
   connect(rent_, &QLineEdit::textChanged, this, notify);
-  connect(description_, &QPlainTextEdit::textChanged, this, notify);
-  connect(action_, &QPlainTextEdit::textChanged, this, notify);
+  connect(description_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(action_, &MudColorTextEdit::storageTextChanged, this, notify);
   connect(extra_, &FlagEditor::valueChanged, this, notify);
   connect(extra2_, &FlagEditor::valueChanged, this, notify);
   connect(wear_, &FlagEditor::valueChanged, this, notify);
   connect(affects_, &QTableWidget::itemChanged, this, notify);
   connect(forbidden_enable_, &QCheckBox::toggled, this, [this](bool) { notifyEdited(); });
-  connect(forbidden_char_, &QPlainTextEdit::textChanged, this, notify);
-  connect(forbidden_room_, &QPlainTextEdit::textChanged, this, notify);
+  connect(forbidden_char_, &MudColorTextEdit::storageTextChanged, this, notify);
+  connect(forbidden_room_, &MudColorTextEdit::storageTextChanged, this, notify);
 }
 
 QComboBox* ObjEditor::makeApplyCombo(QWidget* parent) const {
@@ -1997,6 +2106,28 @@ void ObjEditor::setMaxLineLength(int max_length) {
   }
 }
 
+MudColorTextEdit* ObjEditor::focusedMudField() const {
+  const auto pick = [](MudColorTextEdit* field) -> MudColorTextEdit* {
+    return field != nullptr && field->hasFocus() ? field : nullptr;
+  };
+  if(auto* f = pick(name_)) {
+    return f;
+  }
+  if(auto* f = pick(short_)) {
+    return f;
+  }
+  if(auto* f = pick(description_)) {
+    return f;
+  }
+  if(auto* f = pick(action_)) {
+    return f;
+  }
+  if(auto* f = pick(forbidden_char_)) {
+    return f;
+  }
+  return pick(forbidden_room_);
+}
+
 void ObjEditor::clear() { load(eleutheria::GameObject{}); }
 
 void ObjEditor::load(const eleutheria::GameObject& obj) {
@@ -2009,10 +2140,10 @@ void ObjEditor::load(const eleutheria::GameObject& obj) {
   const QSignalBlocker b6(affects_);
   const QSignalBlocker b7(extra2_);
   set_num(vnum_, obj.vnum);
-  name_->setText(QString::fromStdString(obj.name));
-  short_->setText(QString::fromStdString(obj.short_description));
-  description_->setPlainText(QString::fromStdString(obj.description));
-  action_->setPlainText(QString::fromStdString(obj.action_description));
+  name_->setStorageText(QString::fromStdString(obj.name));
+  short_->setStorageText(QString::fromStdString(obj.short_description));
+  description_->setStorageText(QString::fromStdString(obj.description));
+  action_->setStorageText(QString::fromStdString(obj.action_description));
   set_combo_value(type_, static_cast<int>(obj.type_flag));
   extra_->setValue(static_cast<std::uint64_t>(obj.extra_flags));
   extra2_->setValue(static_cast<std::uint64_t>(obj.extra_flags2));
@@ -2037,17 +2168,17 @@ void ObjEditor::load(const eleutheria::GameObject& obj) {
 
   extras_->setExtras(obj.extras);
   forbidden_enable_->setChecked(obj.has_forbidden);
-  forbidden_char_->setPlainText(QString::fromStdString(obj.forbidden_to_char));
-  forbidden_room_->setPlainText(QString::fromStdString(obj.forbidden_to_room));
+  forbidden_char_->setStorageText(QString::fromStdString(obj.forbidden_to_char));
+  forbidden_room_->setStorageText(QString::fromStdString(obj.forbidden_to_room));
 }
 
 eleutheria::GameObject ObjEditor::save(const eleutheria::GameObject* previous) const {
   eleutheria::GameObject obj = previous ? *previous : eleutheria::GameObject{};
   obj.vnum = num_i64(vnum_);
-  obj.name = name_->text().toStdString();
-  obj.short_description = short_->text().toStdString();
-  obj.description = description_->toPlainText().toStdString();
-  obj.action_description = action_->toPlainText().toStdString();
+  obj.name = name_->storageText().toStdString();
+  obj.short_description = short_->storageText().toStdString();
+  obj.description = description_->storageText().toStdString();
+  obj.action_description = action_->storageText().toStdString();
   obj.type_flag = combo_value(type_);
   obj.extra_flags = static_cast<std::int64_t>(extra_->value());
   obj.extra_flags2 = static_cast<std::int64_t>(extra2_->value());
@@ -2074,8 +2205,8 @@ eleutheria::GameObject ObjEditor::save(const eleutheria::GameObject* previous) c
   }
   obj.extras = extras_->extras();
   obj.has_forbidden = forbidden_enable_->isChecked();
-  obj.forbidden_to_char = forbidden_char_->toPlainText().toStdString();
-  obj.forbidden_to_room = forbidden_room_->toPlainText().toStdString();
+  obj.forbidden_to_char = forbidden_char_->storageText().toStdString();
+  obj.forbidden_to_room = forbidden_room_->storageText().toStdString();
   return obj;
 }
 
@@ -2414,7 +2545,7 @@ void RoomEditor::openExitDialog(int dir) {
   const eleutheria::Exit current = exitFromRow(dir);
   const auto state = exit_ui::find_spawn_state(*area_, room_vnum, dir);
   exit_ui::ExitDialog dialog(this, catalog_, area_, current_area_name_, workspace_index_,
-                             room_vnum, name_->text(), dir, current, state);
+                             room_vnum, name_->storageText(), dir, current, state);
   if(dialog.exec() != QDialog::Accepted) {
     return;
   }
@@ -2482,4 +2613,480 @@ void RoomEditor::openExitDialog(int dir) {
   }
   emit edited();
   emit areaResetsChanged();
+}
+
+// ---------------------------------------------------------------------------
+// Negozi (.shp)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+const char* const kShopMessageKeys[eleutheria::kMaxShopMsg] = {
+    "shop.msg.no_item1", "shop.msg.no_item2", "shop.msg.do_not_buy", "shop.msg.no_cash1",
+    "shop.msg.no_cash2", "shop.msg.buy",      "shop.msg.sell",
+};
+
+// Messaggi iniziali per un nuovo negozio (solo ASCII), stesso ordine del file .shp.
+const char* const kShopDefaultMessages[eleutheria::kMaxShopMsg] = {
+    "%s Mi dispiace, quell'oggetto non lo vendo.",
+    "%s Non mi sembra che Lei abbia nulla del genere.",
+    "%s Mi dispiace ma non tratto questo genere di cose.",
+    "%s Mi dispiace ma non ho abbastanza denaro al momento.",
+    "%s Forse dovrebbe orientarsi su qualcosa di meno costoso.",
+    "%s Per sole %d monete, Lei ha fatto un ottimo affare.",
+    "%s Ecco a Lei %d monete.",
+};
+
+QPushButton* make_browse_button(QWidget* parent) {
+  auto* btn = new QPushButton(appTr("shop.browse"), parent);
+  btn->setAutoDefault(false);
+  return btn;
+}
+
+QWidget* row_with_button(QWidget* parent, QWidget* field, QPushButton* button) {
+  auto* row = new QWidget(parent);
+  auto* layout = new QHBoxLayout(row);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->addWidget(field, 1);
+  layout->addWidget(button);
+  return row;
+}
+
+/** Toglie l'eventuale prefisso "#vnum " dalle etichette dell'indice workspace. */
+std::string strip_leading_vnum_label(std::string label) {
+  if(!label.empty() && label.front() == '#') {
+    const auto sp = label.find(' ');
+    if(sp != std::string::npos) {
+      label.erase(0, sp + 1);
+    }
+  }
+  return label;
+}
+
+}  // namespace
+
+ShopEditor::ShopEditor(const eleutheria::Catalog& catalog, QWidget* parent)
+    : QWidget(parent), catalog_(catalog) {
+  auto* root = new QVBoxLayout(this);
+  root->setContentsMargins(0, 0, 0, 0);
+  auto* help = new QLabel(appTr("shop.help"), this);
+  help->setWordWrap(true);
+  root->addWidget(help);
+
+  auto* split = new QSplitter(Qt::Horizontal, this);
+  root->addWidget(split, 1);
+
+  // --- Colonna sinistra: elenco negozi (per keeper) + pulsanti ---
+  auto* left = new QWidget(split);
+  auto* left_layout = new QVBoxLayout(left);
+  left_layout->setContentsMargins(0, 0, 0, 0);
+  list_ = new QListWidget(left);
+  list_->setMinimumWidth(240);
+  list_->setItemDelegate(new MudColorListDelegate(list_));
+  left_layout->addWidget(list_, 1);
+  auto* btn_row = new QHBoxLayout();
+  add_btn_ = new QPushButton(appTr("shop.add"), left);
+  remove_btn_ = new QPushButton(appTr("shop.remove"), left);
+  btn_row->addWidget(add_btn_);
+  btn_row->addWidget(remove_btn_);
+  left_layout->addLayout(btn_row);
+
+  // --- Modulo ---
+  form_ = new QWidget();
+  auto* form_layout = new QVBoxLayout(form_);
+
+  auto* keeper_box = new QGroupBox(appTr("shop.group.keeper"), form_);
+  auto* keeper_form = new QFormLayout(keeper_box);
+  keeper_ = make_num_edit(keeper_box);
+  keeper_->setToolTip(appTr("shop.keeper_tip"));
+  auto* keeper_btn = make_browse_button(keeper_box);
+  keeper_hint_ = new QLabel(keeper_box);
+  keeper_hint_->setWordWrap(true);
+  in_room_ = make_num_edit(keeper_box);
+  in_room_->setToolTip(appTr("shop.in_room_tip"));
+  auto* room_btn = make_browse_button(keeper_box);
+  keeper_form->addRow(appTr("shop.keeper"), row_with_button(keeper_box, keeper_, keeper_btn));
+  keeper_form->addRow(QString(), keeper_hint_);
+  keeper_form->addRow(appTr("shop.in_room"), row_with_button(keeper_box, in_room_, room_btn));
+  form_layout->addWidget(keeper_box);
+
+  auto* produce_box = new QGroupBox(appTr("shop.group.producing"), form_);
+  auto* produce_form = new QFormLayout(produce_box);
+  for(int i = 0; i < eleutheria::kMaxShopProduce; ++i) {
+    producing_[i] = make_num_edit(produce_box);
+    producing_[i]->setToolTip(appTr("shop.producing_tip"));
+    auto* btn = make_browse_button(produce_box);
+    connect(btn, &QPushButton::clicked, this, [this, i]() { browseProducing(i); });
+    produce_form->addRow(appTr("shop.producing_n", QString::number(i + 1)),
+                         row_with_button(produce_box, producing_[i], btn));
+  }
+  form_layout->addWidget(produce_box);
+
+  auto* type_box = new QGroupBox(appTr("shop.group.types"), form_);
+  auto* type_form = new QFormLayout(type_box);
+  for(int i = 0; i < eleutheria::kMaxShopType; ++i) {
+    type_[i] = new QComboBox(type_box);
+    type_[i]->addItem(appTr("shop.type_none"), -1);
+    for(const auto& v : catalog_.item_types()) {
+      type_[i]->addItem(QStringLiteral("%1 - %2").arg(v.value).arg(QString::fromStdString(v.label)),
+                        v.value);
+    }
+    type_form->addRow(appTr("shop.type_n", QString::number(i + 1)), type_[i]);
+  }
+  form_layout->addWidget(type_box);
+
+  auto* price_box = new QGroupBox(appTr("shop.group.prices"), form_);
+  auto* price_form = new QFormLayout(price_box);
+  profit_buy_ = make_num_edit(price_box);
+  profit_sell_ = make_num_edit(price_box);
+  profit_buy_->setToolTip(appTr("shop.profit_buy_tip"));
+  profit_sell_->setToolTip(appTr("shop.profit_sell_tip"));
+  price_form->addRow(appTr("shop.profit_buy"), profit_buy_);
+  price_form->addRow(appTr("shop.profit_sell"), profit_sell_);
+  form_layout->addWidget(price_box);
+
+  auto* msg_box = new QGroupBox(appTr("shop.group.messages"), form_);
+  auto* msg_form = new QFormLayout(msg_box);
+  for(int i = 0; i < eleutheria::kMaxShopMsg; ++i) {
+    messages_[i] = new MudColorTextEdit(msg_box);
+    configureMudSingleLineField(messages_[i]);
+    messages_[i]->setToolTip(appTr("shop.msg_tip"));
+    msg_form->addRow(appTr(kShopMessageKeys[i]), messages_[i]);
+  }
+  form_layout->addWidget(msg_box);
+
+  auto* hours_box = new QGroupBox(appTr("shop.group.hours"), form_);
+  auto* hours_form = new QFormLayout(hours_box);
+  open1_ = make_num_edit(hours_box);
+  close1_ = make_num_edit(hours_box);
+  open2_ = make_num_edit(hours_box);
+  close2_ = make_num_edit(hours_box);
+  temper1_ = make_num_edit(hours_box);
+  temper2_ = make_num_edit(hours_box);
+  with_who_ = make_num_edit(hours_box);
+  with_who_->setToolTip(appTr("shop.with_who_tip"));
+  hours_form->addRow(appTr("shop.open1"), open1_);
+  hours_form->addRow(appTr("shop.close1"), close1_);
+  hours_form->addRow(appTr("shop.open2"), open2_);
+  hours_form->addRow(appTr("shop.close2"), close2_);
+  hours_form->addRow(appTr("shop.temper1"), temper1_);
+  hours_form->addRow(appTr("shop.temper2"), temper2_);
+  hours_form->addRow(appTr("shop.with_who"), with_who_);
+  form_layout->addWidget(hours_box);
+  form_layout->addStretch(1);
+
+  split->addWidget(left);
+  split->addWidget(scrollable(split, form_));
+  split->setStretchFactor(1, 1);
+  form_->setEnabled(false);
+  remove_btn_->setEnabled(false);
+
+  connect(add_btn_, &QPushButton::clicked, this, &ShopEditor::addShop);
+  connect(remove_btn_, &QPushButton::clicked, this, &ShopEditor::removeSelected);
+  connect(list_, &QListWidget::currentRowChanged, this, &ShopEditor::onCurrentRowChanged);
+  connect(keeper_btn, &QPushButton::clicked, this, &ShopEditor::browseKeeper);
+  connect(room_btn, &QPushButton::clicked, this, &ShopEditor::browseRoom);
+
+  auto notify = [this]() {
+    if(loading_ || !current_) {
+      return;
+    }
+    commitForm();
+    emit edited();
+  };
+  for(QLineEdit* edit : {keeper_, in_room_, profit_buy_, profit_sell_, open1_, close1_, open2_,
+                         close2_, temper1_, temper2_, with_who_}) {
+    connect(edit, &QLineEdit::textChanged, this, notify);
+  }
+  for(auto* edit : producing_) {
+    connect(edit, &QLineEdit::textChanged, this, notify);
+  }
+  for(auto* combo : type_) {
+    connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this, notify);
+  }
+  for(auto* msg : messages_) {
+    connect(msg, &MudColorTextEdit::storageTextChanged, this, notify);
+  }
+}
+
+void ShopEditor::setArea(eleutheria::Area* area) {
+  area_ = area;
+}
+
+void ShopEditor::setWorkspaceIndex(const eleutheria::WorkspaceEntityIndex* index,
+                                   const QString& current_area_name) {
+  workspace_index_ = index;
+  current_area_name_ = current_area_name;
+  updateKeeperHint();
+}
+
+MudColorTextEdit* ShopEditor::focusedMudField() const {
+  for(MudColorTextEdit* msg : messages_) {
+    if(msg != nullptr && msg->hasFocus()) {
+      return msg;
+    }
+  }
+  return nullptr;
+}
+
+std::string ShopEditor::keeperLabel(std::int64_t vnum) const {
+  if(area_ != nullptr) {
+    const auto it = area_->mobiles.find(vnum);
+    if(it != area_->mobiles.end()) {
+      const auto& mob = it->second;
+      return mob.short_descr.empty() ? mob.name : mob.short_descr;
+    }
+  }
+  if(workspace_index_ != nullptr) {
+    if(const auto* found = workspace_index_->find_mob(vnum)) {
+      return strip_leading_vnum_label(found->label);
+    }
+  }
+  return appTr("shop.keeper_unknown").toStdString();
+}
+
+void ShopEditor::updateKeeperHint() {
+  if(keeper_ == nullptr || keeper_hint_ == nullptr) {
+    return;
+  }
+  const std::int64_t vnum = num_i64(keeper_, 0);
+  keeper_hint_->setText(
+      QString::fromStdString(eleutheria::strip_mud_colors(keeperLabel(vnum))));
+}
+
+void ShopEditor::load(const std::map<std::int64_t, eleutheria::Shop>& shops) {
+  shops_ = shops;
+  current_.reset();
+  rebuildList(shops_.empty() ? std::nullopt : std::optional<std::int64_t>(shops_.begin()->first));
+}
+
+void ShopEditor::clear() {
+  load({});
+}
+
+bool ShopEditor::selectShop(std::int64_t keeper) {
+  for(int row = 0; row < list_->count(); ++row) {
+    if(list_->item(row)->data(Qt::UserRole).toLongLong() == keeper) {
+      list_->setCurrentRow(row);
+      return true;
+    }
+  }
+  return false;
+}
+
+void ShopEditor::rebuildList(std::optional<std::int64_t> select) {
+  {
+    const QSignalBlocker block(list_);
+    list_->clear();
+    for(const auto& [keeper, shop] : shops_) {
+      (void)shop;
+      auto* item = new QListWidgetItem;
+      setMudListItemData(item, static_cast<long>(keeper), keeperLabel(keeper));
+      list_->addItem(item);
+    }
+  }
+  current_.reset();
+  int target_row = -1;
+  if(select) {
+    for(int row = 0; row < list_->count(); ++row) {
+      if(list_->item(row)->data(Qt::UserRole).toLongLong() == *select) {
+        target_row = row;
+        break;
+      }
+    }
+  }
+  if(target_row < 0 && list_->count() > 0) {
+    target_row = 0;
+  }
+  if(target_row >= 0) {
+    list_->setCurrentRow(target_row);  // -> onCurrentRowChanged
+  } else {
+    onCurrentRowChanged();
+  }
+}
+
+void ShopEditor::onCurrentRowChanged() {
+  auto* item = list_->currentItem();
+  if(item == nullptr) {
+    current_.reset();
+    form_->setEnabled(false);
+    remove_btn_->setEnabled(false);
+    loadForm(eleutheria::Shop{});
+    return;
+  }
+  const std::int64_t keeper = item->data(Qt::UserRole).toLongLong();
+  const auto it = shops_.find(keeper);
+  if(it == shops_.end()) {
+    return;
+  }
+  current_ = keeper;
+  form_->setEnabled(true);
+  remove_btn_->setEnabled(true);
+  loadForm(it->second);
+}
+
+void ShopEditor::loadForm(const eleutheria::Shop& shop) {
+  const LoadingGuard guard(loading_);
+  keeper_->setStyleSheet(QString());
+  set_num(keeper_, shop.keeper);
+  set_num(in_room_, shop.in_room);
+  for(int i = 0; i < eleutheria::kMaxShopProduce; ++i) {
+    set_num(producing_[i], shop.producing[static_cast<std::size_t>(i)]);
+  }
+  for(int i = 0; i < eleutheria::kMaxShopType; ++i) {
+    set_combo_value(type_[i], static_cast<int>(shop.type[static_cast<std::size_t>(i)]));
+  }
+  set_num_double(profit_buy_, shop.profit_buy);
+  set_num_double(profit_sell_, shop.profit_sell);
+  for(int i = 0; i < eleutheria::kMaxShopMsg; ++i) {
+    messages_[i]->setStorageText(QString::fromStdString(shop.messages[static_cast<std::size_t>(i)]));
+    message_snapshot_[i] = messages_[i]->storageText();
+  }
+  set_num(temper1_, shop.temper1);
+  set_num(temper2_, shop.temper2);
+  set_num(with_who_, shop.with_who);
+  set_num(open1_, shop.open1);
+  set_num(close1_, shop.close1);
+  set_num(open2_, shop.open2);
+  set_num(close2_, shop.close2);
+  updateKeeperHint();
+}
+
+void ShopEditor::commitForm() {
+  if(!current_) {
+    return;
+  }
+  const auto it = shops_.find(*current_);
+  if(it == shops_.end()) {
+    return;
+  }
+  eleutheria::Shop shop = it->second;
+
+  // Keeper: e' la chiave della mappa, quindi non puo' coincidere con un altro negozio.
+  std::int64_t keeper = num_i64(keeper_, *current_);
+  const bool collision = keeper != *current_ && shops_.count(keeper) != 0;
+  keeper_->setStyleSheet(collision ? QStringLiteral("color: red;") : QString());
+  keeper_->setToolTip(collision ? appTr("shop.keeper_duplicate") : appTr("shop.keeper_tip"));
+  if(collision) {
+    keeper = *current_;
+  }
+  shop.keeper = keeper;
+
+  shop.in_room = num_i64(in_room_, shop.in_room);
+  for(int i = 0; i < eleutheria::kMaxShopProduce; ++i) {
+    auto& slot = shop.producing[static_cast<std::size_t>(i)];
+    slot = num_i64(producing_[i], slot);
+  }
+  for(int i = 0; i < eleutheria::kMaxShopType; ++i) {
+    shop.type[static_cast<std::size_t>(i)] = combo_value(type_[i]);
+  }
+  shop.profit_buy = num_d(profit_buy_, shop.profit_buy);
+  shop.profit_sell = num_d(profit_sell_, shop.profit_sell);
+  for(int i = 0; i < eleutheria::kMaxShopMsg; ++i) {
+    const QString text = messages_[i]->storageText();
+    if(text != message_snapshot_[i]) {
+      shop.messages[static_cast<std::size_t>(i)] = text.toStdString();
+      message_snapshot_[i] = text;
+    }
+  }
+  shop.temper1 = num_i64(temper1_, shop.temper1);
+  shop.temper2 = num_i64(temper2_, shop.temper2);
+  shop.with_who = num_i64(with_who_, shop.with_who);
+  shop.open1 = num_i64(open1_, shop.open1);
+  shop.close1 = num_i64(close1_, shop.close1);
+  shop.open2 = num_i64(open2_, shop.open2);
+  shop.close2 = num_i64(close2_, shop.close2);
+
+  if(keeper != *current_) {
+    shops_.erase(it);
+    current_ = keeper;
+    shops_[keeper] = shop;
+  } else {
+    it->second = shop;
+  }
+
+  // Aggiorna l'etichetta della riga corrente (e la chiave se il keeper e' cambiato).
+  if(auto* item = list_->currentItem()) {
+    const QSignalBlocker block(list_);
+    setMudListItemData(item, static_cast<long>(keeper), keeperLabel(keeper));
+  }
+  updateKeeperHint();
+}
+
+bool ShopEditor::addShopForKeeper(std::int64_t keeper) {
+  if(shops_.count(keeper) != 0) {
+    return false;
+  }
+  eleutheria::Shop shop;
+  shop.keeper = keeper;
+  for(int i = 0; i < eleutheria::kMaxShopMsg; ++i) {
+    shop.messages[static_cast<std::size_t>(i)] = kShopDefaultMessages[i];
+  }
+  shops_[keeper] = shop;
+  rebuildList(keeper);
+  emit edited();
+  return true;
+}
+
+void ShopEditor::addShop() {
+  const auto vnum = pick_entity_vnum(this, appTr("shop.pick_keeper"), 'M', area_,
+                                     current_area_name_, workspace_index_);
+  if(!vnum) {
+    return;
+  }
+  if(shops_.count(*vnum) != 0) {
+    QMessageBox::information(this, appTr("tab.shops"), appTr("shop.keeper_exists"));
+    selectShop(*vnum);
+    return;
+  }
+  addShopForKeeper(*vnum);
+}
+
+void ShopEditor::removeSelected() {
+  if(!current_) {
+    return;
+  }
+  const std::int64_t keeper = *current_;
+  const auto answer = QMessageBox::question(
+      this, appTr("tab.shops"), appTr("shop.confirm_remove", QString::number(keeper)),
+      QMessageBox::Yes | QMessageBox::No);
+  if(answer != QMessageBox::Yes) {
+    return;
+  }
+  const auto next = shops_.erase(shops_.find(keeper));
+  std::optional<std::int64_t> select;
+  if(next != shops_.end()) {
+    select = next->first;
+  } else if(!shops_.empty()) {
+    select = shops_.rbegin()->first;
+  }
+  rebuildList(select);
+  emit edited();
+}
+
+void ShopEditor::browseKeeper() {
+  const auto vnum = pick_entity_vnum(this, appTr("shop.pick_keeper"), 'M', area_,
+                                     current_area_name_, workspace_index_);
+  if(vnum) {
+    keeper_->setText(QString::number(*vnum));  // textChanged -> commit + edited
+  }
+}
+
+void ShopEditor::browseProducing(int index) {
+  if(index < 0 || index >= eleutheria::kMaxShopProduce) {
+    return;
+  }
+  const auto vnum = pick_entity_vnum(this, appTr("shop.pick_object"), 'O', area_,
+                                     current_area_name_, workspace_index_);
+  if(vnum) {
+    producing_[index]->setText(QString::number(*vnum));
+  }
+}
+
+void ShopEditor::browseRoom() {
+  const auto vnum = pick_entity_vnum(this, appTr("shop.pick_room"), 'R', area_,
+                                     current_area_name_, workspace_index_);
+  if(vnum) {
+    in_room_->setText(QString::number(*vnum));
+  }
 }

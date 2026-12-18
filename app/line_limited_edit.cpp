@@ -377,7 +377,7 @@ void LineLimitedPlainTextEdit::resizeEvent(QResizeEvent* event) {
   viewport()->update();
 }
 
-void configure_mud_text_field(LineLimitedPlainTextEdit* field) {
+void configure_mud_text_field_plain(LineLimitedPlainTextEdit* field) {
   if(field == nullptr) {
     return;
   }

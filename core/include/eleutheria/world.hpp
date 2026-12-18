@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace eleutheria {
@@ -13,14 +14,33 @@ struct WorkspaceEntityIndex;
 struct ValidationIssue {
   enum class Severity { Info, Warning, Error };
   Severity severity = Severity::Warning;
-  std::string kind;   // room/mob/obj/zone/shop
+  std::string kind;   // room/mob/obj/zone/shop/spe
   std::int64_t vnum = -1;
   std::string message;
 };
 
+struct ValidationReport {
+  std::vector<ValidationIssue> issues;
+
+  std::size_t error_count() const;
+  std::size_t warning_count() const;
+  std::size_t info_count() const;
+  bool ok() const { return error_count() == 0; }
+};
+
+struct ValidationOptions {
+  int max_line_length = 0;
+  /** Nomi special proc extra ammessi (oltre a quelli gia' presenti nell'area). */
+  std::unordered_set<std::string> known_special_procs;
+};
+
 /** Se index != nullptr distingue vnum in altra area workspace vs placeholder. */
 std::vector<ValidationIssue> validate_area(const Area& area,
-                                           const WorkspaceEntityIndex* index = nullptr);
+                                           const WorkspaceEntityIndex* index = nullptr,
+                                           const ValidationOptions& options = {});
+ValidationReport validate_area_report(const Area& area,
+                                      const WorkspaceEntityIndex* index = nullptr,
+                                      const ValidationOptions& options = {});
 
 /** Rimuove $cNNNN e simili per liste UI su una sola riga. */
 std::string strip_mud_colors(std::string_view text);

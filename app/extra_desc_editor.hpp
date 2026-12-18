@@ -10,7 +10,7 @@
 class QLineEdit;
 class QTableWidget;
 class QPushButton;
-class LineLimitedPlainTextEdit;
+class MudColorTextEdit;
 
 /** Spezza le righe lunghe a max_len (default 79) senza spezzare le parole. */
 QString wrap_mud_description(const QString& text, int max_len);
@@ -26,7 +26,7 @@ class ExtraDescDialog : public QDialog {
 
  private:
   QLineEdit* keywords_ = nullptr;
-  LineLimitedPlainTextEdit* description_ = nullptr;
+  MudColorTextEdit* description_ = nullptr;
   int max_line_length_ = 0;
 };
 

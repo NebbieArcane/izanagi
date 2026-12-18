@@ -20,17 +20,44 @@ add_executable(izanagi
   main_window.hpp
   app_theme.cpp
   app_theme.hpp
+  app_i18n.cpp
+  app_i18n.hpp
+  edit_menu.cpp
+  edit_menu.hpp
+  spin_box_wheel_guard.cpp
+  spin_box_wheel_guard.hpp
   file_dialogs.cpp
   file_dialogs.hpp
   flag_editor.cpp
   flag_editor.hpp
   line_limited_edit.cpp
   line_limited_edit.hpp
+  mud_color_common.cpp
+  mud_color_common.hpp
+  mud_color_widgets.cpp
+  mud_color_widgets.hpp
+  mud_color_dialogs.cpp
+  mud_color_dialogs.hpp
+  mud_color_list_delegate.cpp
+  mud_color_list_delegate.hpp
+  release_update_util.cpp
+  release_update_util.hpp
+  release_update_checker.cpp
+  release_update_checker.hpp
+  validation_report_ui.cpp
+  validation_report_ui.hpp
   extra_desc_editor.cpp
   extra_desc_editor.hpp
   editors.cpp
   editors.hpp
+  special_proc_catalog_dialog.cpp
+  special_proc_catalog_dialog.hpp
   ${IZANAGI_RESOURCES}
+)
+
+target_include_directories(izanagi
+  PRIVATE
+    ${CMAKE_BINARY_DIR}/generated
 )
 
 target_link_libraries(izanagi
@@ -39,6 +66,7 @@ target_link_libraries(izanagi
     Qt6::Widgets
     Qt6::Gui
     Qt6::Core
+    Qt6::Network
 )
 
 target_compile_features(izanagi PRIVATE cxx_std_17)

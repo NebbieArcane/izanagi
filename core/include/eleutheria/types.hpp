@@ -34,6 +34,8 @@ struct Exit {
   /** 4o numero opzionale della riga uscita (open_cmd sul server). */
   std::int64_t open_cmd = -1;
   bool has_open_cmd = false;
+  /** Riga dati uscita originale (flag key to [open_cmd]); riusata se ancora valida. */
+  std::string data_line_raw;
 };
 
 struct Room {
@@ -60,6 +62,8 @@ struct Room {
   std::string bright_night;
   std::string bright_day;
   bool has_bright = false;
+  /** Riga zone/flags/sector originale; riusata se ancora valida. */
+  std::string flags_line_raw;
 };
 
 struct ObjAffect {
@@ -201,8 +205,10 @@ struct Area {
   std::map<std::int64_t, Shop> shops;
   std::vector<SpecialAssignment> specials;
   bool had_spe_file = false;
+  bool had_shp_file = false;
   bool dirty = false;
   bool specials_dirty = false;
+  bool shops_dirty = false;
 
   // Preserve: blocchi originali e vnum modificati (solo quelli vengono riscritti).
   FileSourceBlocks wld_sources;

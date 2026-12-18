@@ -1,6 +1,8 @@
 #pragma once
 
+#include "app_i18n.hpp"
 #include "app_theme.hpp"
+#include "release_update_util.hpp"
 #include "eleutheria/catalog.hpp"
 #include "eleutheria/types.hpp"
 #include "eleutheria/workspace.hpp"
@@ -23,7 +25,9 @@ class Tree;
 }
 class QLabel;
 class QDockWidget;
+class QNetworkAccessManager;
 class AreaPanel;
+class ReleaseUpdateChecker;
 
 // Finestra principale modulare: in alto solo i menu; tutto il resto sono pannelli
 // (QDockWidget) spostabili, staccabili su altri schermi e nascondibili.
@@ -50,6 +54,11 @@ class MainWindow : public QMainWindow {
   void saveAllAreas();
   void closeActiveArea();
   void validateActiveArea();
+  void alignActiveAreaExits();
+  void syncActiveAreaZoneComments();
+  void findDuplicateVnums();
+  void showSpecialProcCatalog();
+  void normalizeCurrentRoomAscii();
   void about();
 
   void onWorkspaceAreaActivated(QTreeWidgetItem* item);
@@ -57,9 +66,21 @@ class MainWindow : public QMainWindow {
   void setTheme(AppTheme theme);
   void setWorkspaceColumnVisible(int logical_column, bool visible);
   void editLineLengthLimit();
+  void showColorLegend();
+  void insertColorCode();
+  void normalizeFocusedMudAscii();
+  void setUiLanguage(AppLanguage language);
+  void checkForUpdates();
+  void toggleCheckUpdatesOnStartup(bool enabled);
+  void onUpdateCheckFinished(const ReleaseUpdateInfo& info);
 
  private:
   void buildUi();
+  void setupMenus();
+  void retranslateUi();
+  void scheduleStartupUpdateCheck();
+  void loadUpdateSettings();
+  void saveUpdateSettings();
   QDockWidget* buildWorkspaceDock();
   void applyCurrentTheme();
   void applyMaxLineLength();
@@ -128,4 +149,11 @@ class MainWindow : public QMainWindow {
 
   AppTheme current_theme_ = AppTheme::Dark;
   int max_line_length_ = 0;
+
+  QNetworkAccessManager* network_ = nullptr;
+  ReleaseUpdateChecker* update_checker_ = nullptr;
+  bool check_updates_on_startup_ = true;
+  QString last_update_check_;
+  QString dismissed_update_version_;
+  QAction* check_updates_startup_action_ = nullptr;
 };

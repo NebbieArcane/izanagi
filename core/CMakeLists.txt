@@ -2,11 +2,17 @@ add_library(eleutheria_core STATIC
   src/token_io.cpp
   src/catalog.cpp
   src/area_io.cpp
+  src/area_tools.cpp
   src/source_blocks.cpp
+  src/wld_format.cpp
   src/world.cpp
   src/workspace.cpp
   src/workspace_index.cpp
   src/mob_damage_estimate.cpp
+  src/mud_colors.cpp
+  src/mud_text.cpp
+  src/text_lines.cpp
+  src/english_lexicon.cpp
 )
 
 target_include_directories(eleutheria_core
