@@ -13,6 +13,7 @@ add_library(eleutheria_core STATIC
   src/mud_text.cpp
   src/text_lines.cpp
   src/english_lexicon.cpp
+  src/special_proc_catalog.cpp
 )
 
 target_include_directories(eleutheria_core

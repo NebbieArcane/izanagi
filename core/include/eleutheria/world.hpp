@@ -30,7 +30,7 @@ struct ValidationReport {
 
 struct ValidationOptions {
   int max_line_length = 0;
-  /** Nomi special proc extra ammessi (oltre a quelli gia' presenti nell'area). */
+  /** Nomi special proc extra (QSettings), uniti al baseline embedded Server. */
   std::unordered_set<std::string> known_special_procs;
 };
 

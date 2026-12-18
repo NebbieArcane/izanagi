@@ -21,6 +21,7 @@
 
 #include "eleutheria/area_io.hpp"
 #include "eleutheria/area_tools.hpp"
+#include "eleutheria/special_proc_catalog.hpp"
 #include "eleutheria/workspace.hpp"
 #include "eleutheria/workspace_index.hpp"
 #include "eleutheria/world.hpp"
@@ -1659,8 +1660,12 @@ void MainWindow::findDuplicateVnums() {
 void MainWindow::showSpecialProcCatalog() {
   SpecialProcCatalogDialog dialog(this);
   if(dialog.exec() == QDialog::Accepted && dialog.saved()) {
-    statusBar()->showMessage(appTr("specials.count", QString::number(dialog.extraNames().size())),
-                             4000);
+    const qsizetype baseline =
+        static_cast<qsizetype>(eleutheria::embedded_special_procs().size());
+    statusBar()->showMessage(
+        appTr("specials.count", QString::number(dialog.extraNames().size()),
+              QString::number(baseline)),
+        4000);
   }
 }
 

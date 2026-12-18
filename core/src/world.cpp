@@ -3,6 +3,7 @@
 #include "eleutheria/english_lexicon.hpp"
 #include "eleutheria/mud_colors.hpp"
 #include "eleutheria/mud_text.hpp"
+#include "eleutheria/special_proc_catalog.hpp"
 #include "eleutheria/text_lines.hpp"
 #include "eleutheria/workspace_index.hpp"
 
@@ -160,10 +161,18 @@ std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEnti
   }
 
   for(const auto& [num, zone] : area.zones) {
+    bool chain_has_container = false;
+    bool chain_has_mob = false;
+    bool saw_mc_chain = false;
     for(const auto& cmd : zone.commands) {
       if(cmd.is_comment) {
         continue;
       }
+      if(cmd.if_flag == 0) {
+        chain_has_container = false;
+        chain_has_mob = false;
+      }
+
       if(cmd.command == 'M' && area.mobiles.find(cmd.arg1) == area.mobiles.end()) {
         const IndexedEntity* found = index ? index->find_mob(cmd.arg1) : nullptr;
         add_missing_ref(&issues, "zone", num, "Reset M mob", cmd.arg1, found);
@@ -184,6 +193,35 @@ std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEnti
         const IndexedEntity* found = index ? index->find_room(cmd.arg1) : nullptr;
         add_missing_ref(&issues, "zone", num, "Reset D stanza", cmd.arg1, found);
       }
+
+      // Lint semantica comandi-immortali (formato .zon invariato / develop-safe).
+      if(cmd.command == 'O' && cmd.arg2 == 0 && cmd.arg4 == 0) {
+        add(ValidationIssue::Severity::Warning, "zone", num,
+            "Reset O oggetto #" + std::to_string(cmd.arg1) +
+                " senza tetto mondo (arg2) ne' stanza (arg4): su comandi-immortali "
+                "si accumula a ogni reset");
+      }
+      if(cmd.command == 'P' && !chain_has_container) {
+        add(ValidationIssue::Severity::Warning, "zone", num,
+            "Reset P oggetto #" + std::to_string(cmd.arg1) +
+                " senza O/G/E/P contenitore a monte nella catena if_flag "
+                "(su comandi-immortali P usa l'ultimo contenitore di contesto)");
+      }
+      if(cmd.command == 'C' && cmd.if_flag != 0 && chain_has_mob) {
+        saw_mc_chain = true;
+      }
+
+      if(cmd.command == 'O' || cmd.command == 'G' || cmd.command == 'E' || cmd.command == 'P') {
+        chain_has_container = true;
+      }
+      if(cmd.command == 'M' || cmd.command == 'C') {
+        chain_has_mob = true;
+      }
+    }
+    if(saw_mc_chain) {
+      add(ValidationIssue::Severity::Info, "zone", num,
+          "Catena M/C con if_flag: su comandi-immortali usa zone_slots (posti); "
+          "su develop il runtime e' diverso ma il file .zon resta valido");
     }
   }
 
@@ -207,6 +245,12 @@ std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEnti
     }
   }
 
+  std::vector<std::string> extra_spe_names;
+  extra_spe_names.reserve(options.known_special_procs.size());
+  for(const auto& name : options.known_special_procs) {
+    extra_spe_names.push_back(name);
+  }
+
   std::set<std::pair<char, std::int64_t>> spe_assignments;
   std::unordered_set<std::int64_t> spe_mobs;
   for(const auto& sa : area.specials) {
@@ -215,12 +259,15 @@ std::vector<ValidationIssue> validate_area(const Area& area, const WorkspaceEnti
     }
     if(sa.name.empty()) {
       add(ValidationIssue::Severity::Error, "spe", sa.vnum, "special senza nome procedura");
-    } else if(!options.known_special_procs.empty()) {
-      // Catalogo extra: se popolato, segnala solo nomi fuori lista (allowlist parziale).
-      if(options.known_special_procs.count(sa.name) == 0) {
-        add(ValidationIssue::Severity::Info, "spe", sa.vnum,
+    } else {
+      if(!is_known_special_proc(sa.kind, sa.name, &extra_spe_names)) {
+        add(ValidationIssue::Severity::Warning, "spe", sa.vnum,
             "special '" + sa.name +
-                "' non nella lista extra (menu Strumenti → catalogo special proc)");
+                "' non nel catalogo Server (ne' nella lista extra)");
+      } else if(special_proc_kind_mismatch(sa.kind, sa.name)) {
+        add(ValidationIssue::Severity::Warning, "spe", sa.vnum,
+            "special '" + sa.name + "' non e' del tipo atteso per " +
+                std::string(1, sa.kind) + " (filtro medit/oedit su comandi-immortali)");
       }
     }
     const auto key = std::make_pair(sa.kind, sa.vnum);

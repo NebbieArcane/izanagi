@@ -201,17 +201,19 @@ Catalog Catalog::nebbie_defaults() {
       F(20, "CLAN_SYMBOL", "Clan symbol"),
   };
 
+  // Allineato a Server feature/comandi-immortali (autoenums.hpp / enums.json).
+  // I bit_index 0..17 restano quelli di develop; 18..20 sono additivi.
   c.immunity_flags_ = {
       F(0, "FIRE", "Fire"),
       F(1, "COLD", "Cold"),
-      F(2, "ELECTRICITY", "Electricity"),
-      F(3, "ENERGY", "Energy"),
-      F(4, "BLUNT", "Blunt"),
-      F(5, "PIERCE", "Pierce"),
-      F(6, "SLASH", "Slash"),
+      F(2, "LIGHTNING", "Lightning"),
+      F(3, "FORCE", "Force"),
+      F(4, "BLUDGEONING", "Bludgeoning"),
+      F(5, "PIERCING", "Piercing"),
+      F(6, "SLASHING", "Slashing"),
       F(7, "ACID", "Acid"),
       F(8, "POISON", "Poison"),
-      F(9, "DRAIN", "Drain"),
+      F(9, "NECROTIC", "Necrotic"),
       F(10, "SLEEP", "Sleep"),
       F(11, "CHARM", "Charm"),
       F(12, "HOLD", "Hold"),
@@ -220,6 +222,9 @@ Catalog Catalog::nebbie_defaults() {
       F(15, "+2", "+2"),
       F(16, "+3", "+3"),
       F(17, "+4", "+4"),
+      F(18, "RADIANT", "Radiant"),
+      F(19, "PSYCHIC", "Psychic"),
+      F(20, "THUNDER", "Thunder"),
   };
 
   c.sectors_ = {
@@ -339,6 +344,9 @@ Catalog Catalog::nebbie_defaults() {
       V(64, "T_MANA", "Temp Mana"),
       V(65, "SPELLPOWER", "Spellpower"),
       V(66, "HIT_N_SP", "Hit & Spellpower (HIT-N-SP)"),
+      V(67, "SKIP", "Skip (bitvector invariato)"),
+      // Solo affect su char (editpool): bitvector=IMM_*, modifier=punti. Non tipico sugli .obj.
+      V(68, "RESISTANCE", "Resistenza numerica (PG)"),
   };
 
   c.genders_ = {

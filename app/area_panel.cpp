@@ -457,8 +457,7 @@ void AreaPanel::validate() {
   for(const QString& name : loadExtraSpecialProcList()) {
     options.known_special_procs.insert(name.toStdString());
   }
-  // Se il catalogo extra e' vuoto non segnalare "sconosciuto": evita rumore.
-  // Con almeno una voce, le special devono essere in lista (o aggiunte dal menu).
+  // Baseline Server (embedded) + lista extra QSettings: nomi assenti -> warning.
   const eleutheria::ValidationReport report =
       eleutheria::validate_area_report(area_, idx, options);
   showValidation(report);

@@ -85,16 +85,22 @@ constexpr TranslationEntry kTranslations[] = {
     {"tools.duplicates_line", "%1 #%2 in %3", "%1 #%2 in %3"},
     {"specials.title", "Catalogo special proc", "Special proc catalog"},
     {"specials.intro",
-     "Nomi di special proc extra (WIP o non ancora nel Server). Vengono salvati nelle "
-     "impostazioni di Izanagi e possono essere usati dai controlli sulle special.",
-     "Extra special proc names (WIP or not yet in the Server). They are stored in Izanagi "
-     "settings and can be used by special checks."},
+     "Lista extra di special proc (WIP o non ancora nel Server), oltre al catalogo "
+     "baseline incorporato da feature/comandi-immortali. Salvata nelle impostazioni "
+     "di Izanagi e usata dalla validazione insieme al baseline.",
+     "Extra special proc names (WIP or not yet in the Server), on top of the embedded "
+     "baseline from feature/comandi-immortali. Stored in Izanagi settings and used by "
+     "validation with the baseline."},
     {"specials.placeholder", "NomeProcedura", "ProcedureName"},
     {"specials.add", "Aggiungi", "Add"},
     {"specials.remove", "Rimuovi", "Remove"},
-    {"specials.count", "Nomi extra: %1", "Extra names: %1"},
+    {"specials.count", "Nomi extra: %1 (baseline Server: %2)",
+     "Extra names: %1 (Server baseline: %2)"},
     {"specials.invalid_name", "Usa solo lettere, cifre e underscore (non iniziare con una cifra).",
      "Use only letters, digits and underscores (do not start with a digit)."},
+    {"specials.in_baseline",
+     "'%1' e' gia' nel catalogo baseline Server.",
+     "'%1' is already in the Server baseline catalog."},
 
     {"tab.shops", "Negozi", "Shops"},
     {"shop.toolbar_add", "+ Negozio", "+ Shop"},

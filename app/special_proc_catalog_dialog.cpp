@@ -2,6 +2,8 @@
 
 #include "app_i18n.hpp"
 
+#include "eleutheria/special_proc_catalog.hpp"
+
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -96,7 +98,10 @@ QStringList SpecialProcCatalogDialog::extraNames() const {
 }
 
 void SpecialProcCatalogDialog::updateStatus() {
-  status_->setText(appTr("specials.count", QString::number(list_->count())));
+  const qsizetype baseline =
+      static_cast<qsizetype>(eleutheria::embedded_special_procs().size());
+  status_->setText(appTr("specials.count", QString::number(list_->count()),
+                         QString::number(baseline)));
 }
 
 void SpecialProcCatalogDialog::addName() {
@@ -107,6 +112,12 @@ void SpecialProcCatalogDialog::addName() {
   static const QRegularExpression valid(QStringLiteral("^[A-Za-z_][A-Za-z0-9_]*$"));
   if(!valid.match(name).hasMatch()) {
     QMessageBox::warning(this, appTr("specials.title"), appTr("specials.invalid_name"));
+    return;
+  }
+  if(eleutheria::find_embedded_special_proc(name.toStdString()) != nullptr) {
+    QMessageBox::information(this, appTr("specials.title"),
+                             appTr("specials.in_baseline", name));
+    name_edit_->clear();
     return;
   }
   for(int i = 0; i < list_->count(); ++i) {
