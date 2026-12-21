@@ -20,7 +20,12 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-export CMAKE_PREFIX_PATH="${CMAKE_PREFIX_PATH:-$(brew --prefix qt@6 2>/dev/null || true)}"
+if [[ -z "${CMAKE_PREFIX_PATH:-}" && -n "${QT_ROOT_DIR:-}" ]]; then
+  export CMAKE_PREFIX_PATH="${QT_ROOT_DIR}"
+fi
+if [[ -z "${CMAKE_PREFIX_PATH:-}" ]]; then
+  export CMAKE_PREFIX_PATH="$(brew --prefix qt@6 2>/dev/null || brew --prefix qt 2>/dev/null || true)"
+fi
 
 ARCH="$(uname -m)"
 case "${ARCH}" in

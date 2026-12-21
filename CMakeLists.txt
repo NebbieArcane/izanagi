@@ -28,6 +28,11 @@ configure_file(
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# MSVC senza /utf-8 interpreta i sorgenti UTF-8 con la code page di sistema:
+# U'à' diventa "too many characters in constant" (C2015).
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)

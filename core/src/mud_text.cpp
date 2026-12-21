@@ -64,59 +64,59 @@ void append_ascii(std::string& out, char byte) {
 
 const char* transliterate_codepoint(char32_t codepoint) {
     switch (codepoint) {
-    case U'à':
-    case U'á':
-    case U'â':
-    case U'ä':
-    case U'ã':
+    case U'\u00E0':  // à
+    case U'\u00E1':  // á
+    case U'\u00E2':  // â
+    case U'\u00E4':  // ä
+    case U'\u00E3':  // ã
         return "a'";
-    case U'À':
-    case U'Á':
-    case U'Â':
-    case U'Ä':
-    case U'Ã':
+    case U'\u00C0':  // À
+    case U'\u00C1':  // Á
+    case U'\u00C2':  // Â
+    case U'\u00C4':  // Ä
+    case U'\u00C3':  // Ã
         return "A'";
-    case U'è':
-    case U'é':
-    case U'ê':
-    case U'ë':
+    case U'\u00E8':  // è
+    case U'\u00E9':  // é
+    case U'\u00EA':  // ê
+    case U'\u00EB':  // ë
         return "e'";
-    case U'È':
-    case U'É':
-    case U'Ê':
-    case U'Ë':
+    case U'\u00C8':  // È
+    case U'\u00C9':  // É
+    case U'\u00CA':  // Ê
+    case U'\u00CB':  // Ë
         return "E'";
-    case U'ì':
-    case U'í':
-    case U'î':
-    case U'ï':
+    case U'\u00EC':  // ì
+    case U'\u00ED':  // í
+    case U'\u00EE':  // î
+    case U'\u00EF':  // ï
         return "i'";
-    case U'Ì':
-    case U'Í':
-    case U'Î':
-    case U'Ï':
+    case U'\u00CC':  // Ì
+    case U'\u00CD':  // Í
+    case U'\u00CE':  // Î
+    case U'\u00CF':  // Ï
         return "I'";
-    case U'ò':
-    case U'ó':
-    case U'ô':
-    case U'ö':
-    case U'õ':
+    case U'\u00F2':  // ò
+    case U'\u00F3':  // ó
+    case U'\u00F4':  // ô
+    case U'\u00F6':  // ö
+    case U'\u00F5':  // õ
         return "o'";
-    case U'Ò':
-    case U'Ó':
-    case U'Ô':
-    case U'Ö':
-    case U'Õ':
+    case U'\u00D2':  // Ò
+    case U'\u00D3':  // Ó
+    case U'\u00D4':  // Ô
+    case U'\u00D6':  // Ö
+    case U'\u00D5':  // Õ
         return "O'";
-    case U'ù':
-    case U'ú':
-    case U'û':
-    case U'ü':
+    case U'\u00F9':  // ù
+    case U'\u00FA':  // ú
+    case U'\u00FB':  // û
+    case U'\u00FC':  // ü
         return "u'";
-    case U'Ù':
-    case U'Ú':
-    case U'Û':
-    case U'Ü':
+    case U'\u00D9':  // Ù
+    case U'\u00DA':  // Ú
+    case U'\u00DB':  // Û
+    case U'\u00DC':  // Ü
         return "U'";
     // Typographic / "smart" apostrophes and lookalikes → ASCII apostrophe.
     case U'\u2018': // ‘

@@ -50,12 +50,22 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install dependencies
-        run: ./scripts/install-deps.sh
+      - name: Install cmake
+        run: ./scripts/install-deps.sh --no-qt
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          # Homebrew non pubblica piu' i bottle Intel. Qt 6.12 LTS e' l'ultima
+          # serie ufficiale con binari macOS x86_64 (universal).
+          version: "6.12.*"
+          host: mac
+          target: desktop
+          arch: clang_64
 
       - name: Configure and build
         run: |
-          export CMAKE_PREFIX_PATH="$(brew --prefix qt@6)"
+          export CMAKE_PREFIX_PATH="${QT_ROOT_DIR}"
           ./scripts/build.sh
 
       - name: Test

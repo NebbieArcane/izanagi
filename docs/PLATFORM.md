@@ -37,6 +37,7 @@ Lo script: rsync dal VPS → installa qt/cmake se manca → `./scripts/build.sh`
 scp USER@HOST:~/izanagi-src.tgz ~/Downloads/
 mkdir -p ~/src/new-izanagi && tar -xzf ~/Downloads/izanagi-src.tgz -C ~/src/new-izanagi
 cd ~/src/new-izanagi && brew install qt cmake && ./scripts/build.sh
+# macOS Intel: Homebrew non ha piu' i bottle Qt; Qt 6.12 ufficiale + CMAKE_PREFIX_PATH
 ```
 
 ### Avvio

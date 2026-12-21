@@ -16,7 +16,8 @@ Ispirato a Eleutheria di Lavinio Cerquetti (solo UI/workflow: area `.ele` + comp
 ./scripts/build.sh
 ```
 
-Su **macOS** prima: `brew install qt cmake` (lo script trova Qt da Homebrew da solo).
+Su **macOS Apple Silicon** prima: `brew install qt cmake` (lo script trova Qt da Homebrew da solo).
+Su **macOS Intel** Homebrew non pubblica piu' i bottle: usa Qt 6.12 ufficiale e `CMAKE_PREFIX_PATH`.
 
 Dettagli per OS: [docs/PLATFORM.md](docs/PLATFORM.md).
 
