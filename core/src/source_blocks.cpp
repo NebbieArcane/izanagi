@@ -2,6 +2,7 @@
 
 #include "eleutheria/token_io.hpp"
 #include "eleutheria/wld_format.hpp"
+#include "eleutheria/world.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -138,51 +139,60 @@ std::string format_room_block(const Room& room) {
 }
 
 std::string format_mobile_block(const Mobile& mob) {
+  Mobile written = mob;
+  if(written.has_numeric_resist) {
+    mob_resist_bits_from_values(written);
+  }
   std::ostringstream out;
-  out << '#' << mob.vnum << '\n';
-  write_tilde_string(out, mob.name);
-  write_tilde_string(out, mob.short_descr);
-  write_tilde_block(out, mob.long_descr);
-  write_tilde_block(out, mob.description);
-  out << format_flag_bits_for_file(static_cast<std::uint64_t>(mob.act), mob.act_token) << ' '
-      << format_flag_bits_for_file(static_cast<std::uint64_t>(mob.affected_by), mob.affected_by_token)
-      << ' ' << mob.alignment << ' ' << mob.letter;
-  if(mob.letter == 'A' || mob.letter == 'B' || mob.letter == 'L') {
-    out << ' ' << static_cast<int>(mob.mult_att);
+  out << '#' << written.vnum << '\n';
+  write_tilde_string(out, written.name);
+  write_tilde_string(out, written.short_descr);
+  write_tilde_block(out, written.long_descr);
+  write_tilde_block(out, written.description);
+  out << format_flag_bits_for_file(static_cast<std::uint64_t>(written.act), written.act_token) << ' '
+      << format_flag_bits_for_file(static_cast<std::uint64_t>(written.affected_by),
+                                   written.affected_by_token)
+      << ' ' << written.alignment << ' ' << written.letter;
+  if(written.letter == 'A' || written.letter == 'B' || written.letter == 'L') {
+    out << ' ' << static_cast<int>(written.mult_att);
   }
   out << '\n';
-  if(mob.letter == 'S') {
-    out << mob.level << ' ' << mob.thac0 << ' ' << mob.armor << ' ' << mob.hit_dice_n << 'd'
-        << mob.hit_dice_s << '+' << mob.hit_dice_b << '\n';
-    out << mob.dam_dice_n << 'd' << mob.dam_dice_s << '+' << mob.dam_bonus << '\n';
+  if(written.letter == 'S') {
+    out << written.level << ' ' << written.thac0 << ' ' << written.armor << ' ' << written.hit_dice_n
+        << 'd' << written.hit_dice_s << '+' << written.hit_dice_b << '\n';
+    out << written.dam_dice_n << 'd' << written.dam_dice_s << '+' << written.dam_bonus << '\n';
   } else {
-    out << mob.level << ' ' << mob.thac0 << ' ' << mob.armor << ' ' << mob.hit_bonus << ' '
-        << mob.dam_dice_n << 'd' << mob.dam_dice_s << '+' << mob.dam_bonus << '\n';
+    out << written.level << ' ' << written.thac0 << ' ' << written.armor << ' ' << written.hit_bonus
+        << ' ' << written.dam_dice_n << 'd' << written.dam_dice_s << '+' << written.dam_bonus
+        << '\n';
   }
-  if(mob.gold_exp_race_form) {
-    out << "-1 " << mob.gold << ' ' << mob.exp << ' ' << mob.race;
+  if(written.gold_exp_race_form) {
+    out << "-1 " << written.gold << ' ' << written.exp << ' ' << written.race;
   } else {
-    out << mob.gold << ' ' << mob.exp;
+    out << written.gold << ' ' << written.exp;
   }
-  if(mob.has_spellpower) {
-    out << ' ' << mob.spellpower;
+  if(written.has_spellpower) {
+    out << ' ' << written.spellpower;
   }
   out << '\n';
-  out << mob.position << ' ' << mob.default_pos << ' ';
-  if(mob.has_immunities) {
-    out << (mob.sex + 3) << ' '
-        << format_flag_bits_for_file(static_cast<std::uint64_t>(mob.immune), mob.immune_token) << ' '
-        << format_flag_bits_for_file(static_cast<std::uint64_t>(mob.m_immune), mob.m_immune_token)
+  out << written.position << ' ' << written.default_pos << ' ';
+  if(written.has_immunities) {
+    out << (written.sex + 3) << ' '
+        << format_flag_bits_for_file(static_cast<std::uint64_t>(written.immune), written.immune_token)
         << ' '
-        << format_flag_bits_for_file(static_cast<std::uint64_t>(mob.susc), mob.susc_token);
+        << format_flag_bits_for_file(static_cast<std::uint64_t>(written.m_immune),
+                                     written.m_immune_token)
+        << ' '
+        << format_flag_bits_for_file(static_cast<std::uint64_t>(written.susc), written.susc_token);
   } else {
-    out << mob.sex;
+    out << written.sex;
   }
   out << '\n';
-  if(mob.letter == 'L') {
-    write_tilde_block(out, mob.sounds);
-    write_tilde_block(out, mob.distant_sounds);
+  if(written.letter == 'L') {
+    write_tilde_block(out, written.sounds);
+    write_tilde_block(out, written.distant_sounds);
   }
+  write_mob_resistance_overrides(out, written);
   return ensure_trailing_newline(out.str());
 }
 

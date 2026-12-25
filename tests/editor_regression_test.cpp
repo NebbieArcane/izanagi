@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -47,6 +48,158 @@ int test_damage_estimate() {
     return fail("mage disintegrate range wrong");
   }
   std::cout << "OK damage estimate\n";
+  return 0;
+}
+
+int test_numeric_resist_roundtrip() {
+  eleutheria::Mobile mob;
+  mob.vnum = 42;
+  mob.name = "prova";
+  mob.short_descr = "una prova";
+  mob.long_descr = "Una prova e' qui.";
+  mob.description = "Descrizione.";
+  mob.letter = 'S';
+  mob.level = 10;
+  mob.thac0 = 10;
+  mob.armor = 0;
+  mob.hit_dice_n = 1;
+  mob.hit_dice_s = 8;
+  mob.hit_dice_b = 0;
+  mob.dam_dice_n = 1;
+  mob.dam_dice_s = 4;
+  mob.dam_bonus = 0;
+  mob.gold_exp_race_form = true;
+  mob.gold = 0;
+  mob.exp = 100;
+  mob.race = 0;
+  mob.position = 8;
+  mob.default_pos = 8;
+  mob.sex = 1;
+  mob.has_numeric_resist = true;
+  mob.resist_values[0] = 17;
+  mob.resist_values[1] = -30;
+  mob.resist_values[2] = 150;
+  eleutheria::clamp_mob_resist_values(mob);
+  if(mob.resist_values[2] != 100) {
+    return fail("clamp did not cap +150 to +100");
+  }
+  mob.resist_values[2] = -140;
+  eleutheria::clamp_mob_resist_values(mob);
+  if(mob.resist_values[2] != -100) {
+    return fail("clamp did not cap -140 to -100");
+  }
+  mob.resist_values[2] = 80;
+  mob.resist_values[6] = 40;
+
+  std::map<std::int64_t, eleutheria::Mobile> mobiles;
+  mobiles[mob.vnum] = mob;
+  const std::string text = eleutheria::serialize_mobiles(mobiles);
+  if(text.find("R FIRE 17") == std::string::npos || text.find("R COLD -30") == std::string::npos ||
+     text.find("R LIGHTNING 80") == std::string::npos || text.find("R SLASHING 40") == std::string::npos) {
+    return fail("numeric resist lines R TIPO VALORE missing from serialize");
+  }
+  if(text.find("\nR\n") != std::string::npos) {
+    return fail("serialize still writes the old 21-number R block");
+  }
+
+  std::map<std::int64_t, eleutheria::Mobile> loaded;
+  std::vector<std::string> warnings;
+  eleutheria::parse_mobiles_file(text, &loaded, &warnings);
+  if(loaded.size() != 1 || !loaded.begin()->second.has_numeric_resist) {
+    return fail("numeric resist lines R not parsed");
+  }
+  const auto& got = loaded.begin()->second;
+  if(got.resist_values[0] != 17 || got.resist_values[1] != -30 || got.resist_values[2] != 80 ||
+     got.resist_values[6] != 40) {
+    return fail("numeric resist values mismatch after roundtrip");
+  }
+
+  const std::string named =
+      "#8\n"
+      "a~\n"
+      "a~\n"
+      "a~\n"
+      "a~\n"
+      "0 0 0 S\n"
+      "1 20 0 1d1+0\n"
+      "1d1+0\n"
+      "-1 0 1 0\n"
+      "8 8 4 128 0 0\n"
+      "R fire 17 COLD -30\n"
+      "r ELEC +10\n"
+      "R SLASH +40\n"
+      "$~\n";
+  loaded.clear();
+  warnings.clear();
+  eleutheria::parse_mobiles_file(named, &loaded, &warnings);
+  if(loaded.size() != 1) {
+    return fail("named resist mob not parsed");
+  }
+  const auto& named_mob = loaded.begin()->second;
+  if(!named_mob.has_numeric_resist || named_mob.resist_values[0] != 17 || named_mob.resist_values[1] != -30 ||
+     named_mob.resist_values[2] != 10 || named_mob.resist_values[6] != 40) {
+    return fail("named/alias resist pairs not applied");
+  }
+  if(named_mob.resist_values[7] != 50) {
+    return fail("legacy immune bit was not kept under R override");
+  }
+
+  const std::string overflow =
+      "#7\n"
+      "a~\n"
+      "a~\n"
+      "a~\n"
+      "a~\n"
+      "0 0 0 S\n"
+      "1 20 0 1d1+0\n"
+      "1d1+0\n"
+      "-1 0 1 0\n"
+      "8 8 1\n"
+      "R FIRE 200\n"
+      "R COLD -200\n"
+      "$~\n";
+  loaded.clear();
+  warnings.clear();
+  eleutheria::parse_mobiles_file(overflow, &loaded, &warnings);
+  if(loaded.size() != 1 || loaded.begin()->second.resist_values[0] != 100 ||
+     loaded.begin()->second.resist_values[1] != -100) {
+    return fail("out of range numeric resist not clamped on load");
+  }
+
+  const std::string obj_text =
+      "#9\n"
+      "spada~\n"
+      "una spada~\n"
+      "Una spada.~ \n"
+      "~\n"
+      "5 0 1\n"
+      "0 0 0 0\n"
+      "1 10 0\n"
+      "A\n"
+      "18 1\n"
+      "R FIRE 75\n"
+      "R COLD -30\n"
+      "R SLASHING +40\n"
+      "$~\n";
+  std::map<std::int64_t, eleutheria::GameObject> objects;
+  warnings.clear();
+  eleutheria::parse_objects_file(obj_text, &objects, &warnings);
+  if(objects.size() != 1 || objects.begin()->second.affects.size() != 4) {
+    return fail("object R lines not loaded into affect slots");
+  }
+  const auto& affects = objects.begin()->second.affects;
+  if(affects[0].location != 18 || affects[1].location != 69 || affects[1].modifier != 75 ||
+     affects[2].location != 70 || affects[2].modifier != -30 || affects[3].location != 75 ||
+     affects[3].modifier != 40) {
+    return fail("object R values mismatch");
+  }
+  const std::string saved = eleutheria::serialize_objects(objects);
+  if(saved.find("69 75") == std::string::npos || saved.find("70 -30") == std::string::npos ||
+     saved.find("75 40") == std::string::npos) {
+    return fail("object save did not write APPLY_RES slots as A lines");
+  }
+
+  std::cout << "OK numeric resist roundtrip\n";
   return 0;
 }
 
@@ -169,6 +322,9 @@ int test_area_roundtrip_and_edit(const std::filesystem::path& area_path,
 
 int main(int argc, char** argv) {
   if(test_damage_estimate() != 0) {
+    return 1;
+  }
+  if(test_numeric_resist_roundtrip() != 0) {
     return 1;
   }
 

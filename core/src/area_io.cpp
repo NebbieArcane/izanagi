@@ -3,8 +3,11 @@
 #include "eleutheria/source_blocks.hpp"
 #include "eleutheria/token_io.hpp"
 #include "eleutheria/wld_format.hpp"
+#include "eleutheria/world.hpp"
 
 #include <algorithm>
+#include <functional>
+#include <stdexcept>
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -158,6 +161,56 @@ Room parse_one_room_v2(TokenReader& r, std::int64_t vnum, std::vector<std::strin
   return room;
 }
 
+void apply_resistance_pairs(
+    const std::string& line,
+    const std::function<void(int index, int value, bool clamped, int raw)>& apply,
+    std::vector<std::string>* warnings, const std::string& where) {
+  std::size_t pos = 0;
+  auto skip = [&]() {
+    while(pos < line.size() && (line[pos] == ' ' || line[pos] == '\t')) {
+      ++pos;
+    }
+  };
+  while(pos < line.size()) {
+    skip();
+    if(pos >= line.size()) {
+      break;
+    }
+    const std::size_t type_start = pos;
+    while(pos < line.size() && line[pos] != ' ' && line[pos] != '\t') {
+      ++pos;
+    }
+    const std::string type = line.substr(type_start, pos - type_start);
+    skip();
+    if(pos >= line.size()) {
+      warn(warnings, where + ": valore mancante per '" + type + "'");
+      break;
+    }
+    const std::size_t val_start = pos;
+    while(pos < line.size() && line[pos] != ' ' && line[pos] != '\t') {
+      ++pos;
+    }
+    std::string raw_tok = line.substr(val_start, pos - val_start);
+    if(raw_tok.size() > 1 && raw_tok.front() == '+') {
+      raw_tok.erase(raw_tok.begin());
+    }
+    int raw = 0;
+    try {
+      std::size_t consumed = 0;
+      raw = std::stoi(raw_tok, &consumed);
+      if(consumed != raw_tok.size()) {
+        throw std::invalid_argument("partial");
+      }
+    } catch(const std::exception&) {
+      warn(warnings, where + ": valore non valido '" + raw_tok + "' per '" + type + "'");
+      continue;
+    }
+    const int index = lookup_resist_type_index(type);
+    const int value = clamp_mob_resist_value(raw);
+    apply(index, value, value != raw, raw);
+  }
+}
+
 Mobile parse_one_mobile(TokenReader& r, std::int64_t vnum, std::vector<std::string>* warnings) {
   Mobile mob;
   mob.vnum = vnum;
@@ -280,6 +333,36 @@ Mobile parse_one_mobile(TokenReader& r, std::int64_t vnum, std::vector<std::stri
       r.skip_ws();
     }
   }
+  mob_resist_values_from_bits(mob);
+  for(;;) {
+    r.skip_ws();
+    if(r.eof() || r.peek() == '#' || r.peek() == '$') {
+      break;
+    }
+    if(r.peek() != 'R' && r.peek() != 'r') {
+      break;
+    }
+    const std::string tag = r.read_word();
+    if(tag != "R" && tag != "r") {
+      warn(warnings, "Mob #" + std::to_string(vnum) + ": tag inatteso '" + tag + "'");
+      break;
+    }
+    mob.has_numeric_resist = true;
+    const std::string line = r.peek_raw_line();
+    r.skip_line();
+    apply_resistance_pairs(line, [&](int index, int value, bool clamped, int raw) {
+      if(index < 0) {
+        warn(warnings, "Mob #" + std::to_string(vnum) + ": tipo resistenza sconosciuto");
+        return;
+      }
+      if(clamped) {
+        warn(warnings, "Mob #" + std::to_string(vnum) + ": resistenza " +
+                           std::string(resist_type_file_name(index)) + " " + std::to_string(raw) +
+                           " fuori range, portata a " + std::to_string(value));
+      }
+      mob.resist_values[static_cast<std::size_t>(index)] = value;
+    }, warnings, "Mob #" + std::to_string(vnum));
+  }
   return mob;
 }
 
@@ -316,10 +399,44 @@ GameObject parse_one_object(TokenReader& r, std::int64_t vnum, std::vector<std::
       ed.keywords = r.read_tilde_string();
       ed.description = r.read_tilde_string();
       obj.extras.push_back(std::move(ed));
+    } else if(tag == "R" || tag == "r") {
+      const std::string line = r.peek_raw_line();
+      r.skip_line();
+      apply_resistance_pairs(
+          line,
+          [&](int index, int value, bool clamped, int) {
+            if(index < 0) {
+              warn(warnings, "Object #" + std::to_string(vnum) + ": tipo resistenza sconosciuto");
+              return;
+            }
+            if(clamped) {
+              warn(warnings, "Object #" + std::to_string(vnum) + ": resistenza " +
+                                 std::string(resist_type_file_name(index)) + " fuori range, portata a " +
+                                 std::to_string(value));
+            }
+            if(static_cast<int>(obj.affects.size()) >= kMaxObjAffect) {
+              warn(warnings, "Object #" + std::to_string(vnum) +
+                                 ": nessuno slot affect libero per la resistenza");
+              return;
+            }
+            ObjAffect aff;
+            aff.location = 69 + index;
+            aff.modifier = value;
+            obj.affects.push_back(aff);
+          },
+          warnings, "Object #" + std::to_string(vnum));
     } else if(tag[0] == 'A') {
       ObjAffect aff;
       aff.location = static_cast<int>(r.read_number());
       aff.modifier = static_cast<int>(r.read_number());
+      if(aff.location >= 69 && aff.location <= 89) {
+        const int clamped = clamp_mob_resist_value(aff.modifier);
+        if(clamped != aff.modifier) {
+          warn(warnings, "Object #" + std::to_string(vnum) + ": APPLY_RES fuori range, portato a " +
+                             std::to_string(clamped));
+          aff.modifier = clamped;
+        }
+      }
       obj.affects.push_back(aff);
     } else if(tag[0] == 'F') {
       obj.has_extra_flags2 = true;
@@ -763,22 +880,28 @@ std::string serialize_mobiles(const std::map<std::int64_t, Mobile>& mobiles) {
     }
     out << '\n';
     out << mob.position << ' ' << mob.default_pos << ' ';
-    if(mob.has_immunities) {
-      out << (mob.sex + 3) << ' '
-          << format_flag_bits_for_file(static_cast<std::uint64_t>(mob.immune), mob.immune_token)
+    Mobile written = mob;
+    if(written.has_numeric_resist) {
+      mob_resist_bits_from_values(written);
+    }
+    if(written.has_immunities) {
+      out << (written.sex + 3) << ' '
+          << format_flag_bits_for_file(static_cast<std::uint64_t>(written.immune),
+                                       written.immune_token)
           << ' '
-          << format_flag_bits_for_file(static_cast<std::uint64_t>(mob.m_immune),
-                                       mob.m_immune_token)
+          << format_flag_bits_for_file(static_cast<std::uint64_t>(written.m_immune),
+                                       written.m_immune_token)
           << ' '
-          << format_flag_bits_for_file(static_cast<std::uint64_t>(mob.susc), mob.susc_token);
+          << format_flag_bits_for_file(static_cast<std::uint64_t>(written.susc), written.susc_token);
     } else {
-      out << mob.sex;
+      out << written.sex;
     }
     out << '\n';
-    if(mob.letter == 'L') {
-      write_tilde_block(out, mob.sounds);
-      write_tilde_block(out, mob.distant_sounds);
+    if(written.letter == 'L') {
+      write_tilde_block(out, written.sounds);
+      write_tilde_block(out, written.distant_sounds);
     }
+    write_mob_resistance_overrides(out, written);
   }
   out << "$~\n";
   return out.str();

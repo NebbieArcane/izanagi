@@ -5,6 +5,7 @@
 #include "eleutheria/workspace_index.hpp"
 
 #include <QWidget>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -18,6 +19,7 @@ class QListWidget;
 class QPushButton;
 class QTabWidget;
 class QLabel;
+class QSpinBox;
 class QCheckBox;
 class QGroupBox;
 class FlagEditor;
@@ -142,6 +144,8 @@ class MobEditor : public QWidget {
   void updateExpHint();
   void updateDamageEstimate();
   void updateTypeDependentUi();
+  void updateResistUi();
+  void seedResistSpinsFromFlags();
 
   const eleutheria::Catalog& catalog_;
   bool loading_ = false;
@@ -177,6 +181,8 @@ class MobEditor : public QWidget {
   FlagEditor* immune_ = nullptr;
   FlagEditor* m_immune_ = nullptr;
   FlagEditor* susc_ = nullptr;
+  QCheckBox* resist_override_ = nullptr;
+  std::array<QSpinBox*, eleutheria::kMobResistCount> resist_spins_{};
   MudColorTextEdit* sounds_ = nullptr;
   MudColorTextEdit* distant_sounds_ = nullptr;
   QLabel* hit_bonus_label_ = nullptr;

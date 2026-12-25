@@ -17,6 +17,10 @@ inline constexpr int kMaxObjAffect = 5;
 inline constexpr int kMaxShopProduce = 5;
 inline constexpr int kMaxShopType = 5;
 inline constexpr int kMaxShopMsg = 7;
+/** Tipi IMM_* 0..20 (FIRE..THUNDER), allineati a catalog.immunity_flags(). */
+inline constexpr int kMobResistCount = 21;
+inline constexpr int kMobResistMin = -100;
+inline constexpr int kMobResistMax = 100;
 
 struct ExtraDesc {
   std::string keywords;
@@ -136,6 +140,9 @@ struct Mobile {
   std::string m_immune_token;
   std::int64_t susc = 0;
   std::string susc_token;
+  /** Override: blocco R con kMobResistCount valori -100..+100. */
+  bool has_numeric_resist = false;
+  std::array<int, kMobResistCount> resist_values{};
   std::string sounds;
   std::string distant_sounds;
 };

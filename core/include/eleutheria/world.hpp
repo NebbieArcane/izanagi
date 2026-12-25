@@ -2,6 +2,7 @@
 
 #include "eleutheria/types.hpp"
 
+#include <iosfwd>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -57,6 +58,19 @@ const Zone* zone_for_room(const Area& area, std::int64_t room_vnum);
 void preserve_flag_tokens(Room& edited, const Room& previous);
 void preserve_flag_tokens(Mobile& edited, const Mobile& previous);
 void preserve_flag_tokens(GameObject& edited, const GameObject& previous);
+
+int clamp_mob_resist_value(int value);
+/** Dai tre vettori legacy: +100 / +50 / -100 / 0, come CaptureImmunityBase. */
+void mob_resist_values_from_bits(Mobile& mob);
+/** Dai valori numerici: ricalcola immune / M_immune / susc per il file legacy. */
+void mob_resist_bits_from_values(Mobile& mob);
+void clamp_mob_resist_values(Mobile& mob);
+/** Nome file Server (FIRE, +1, NON-MAGIC, ...). nullptr se indice fuori 0..20. */
+const char* resist_type_file_name(int index);
+/** Indice 0..20 da nome canonico o alias Server; -1 se sconosciuto. */
+int lookup_resist_type_index(std::string_view token);
+/** Scrive le sole righe R che i bitmask legacy non possono rappresentare. */
+void write_mob_resistance_overrides(std::ostream& out, const Mobile& mob);
 
 /**
  * Stima XP al load come Server DetermineExp + gold (tipi A/N/B/L con exp >= 0).

@@ -8,6 +8,7 @@
 #include "flag_editor.hpp"
 #include "line_limited_edit.hpp"
 #include "mud_color_list_delegate.hpp"
+#include "spin_box_wheel_guard.hpp"
 
 #include "eleutheria/mob_damage_estimate.hpp"
 #include "eleutheria/mud_text.hpp"
@@ -25,6 +26,7 @@
 #include <QStringList>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -38,6 +40,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QSignalBlocker>
 #include <QTabWidget>
@@ -1586,6 +1589,27 @@ MobEditor::MobEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   res_layout->addWidget(m_immune_, 0, Qt::AlignTop);
   res_layout->addWidget(new QLabel(QStringLiteral("Susc"), res_page));
   res_layout->addWidget(susc_, 0, Qt::AlignTop);
+  resist_override_ = new QCheckBox(
+      QStringLiteral("Override numerico (-100..+100), righe R TIPO VALORE"), res_page);
+  res_layout->addWidget(resist_override_);
+  auto* resist_grid = new QGridLayout();
+  const auto& resist_flags = catalog_.immunity_flags();
+  for(int i = 0; i < eleutheria::kMobResistCount; ++i) {
+    QString label = QString::number(i);
+    if(i < static_cast<int>(resist_flags.size())) {
+      label = QString::fromStdString(resist_flags[static_cast<std::size_t>(i)].label);
+    }
+    auto* spin = new QSpinBox(res_page);
+    spin->setRange(eleutheria::kMobResistMin, eleutheria::kMobResistMax);
+    spin->setValue(0);
+    installSpinBoxWheelGuard(spin);
+    resist_spins_[static_cast<std::size_t>(i)] = spin;
+    const int row = i / 3;
+    const int col = (i % 3) * 2;
+    resist_grid->addWidget(new QLabel(label, res_page), row, col);
+    resist_grid->addWidget(spin, row, col + 1);
+  }
+  res_layout->addLayout(resist_grid);
   res_layout->addStretch(1);
   tabs_->addTab(res_scroll, QStringLiteral("Resistenze"));
 
@@ -1605,6 +1629,23 @@ MobEditor::MobEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   connect(distant_sounds_, &MudColorTextEdit::storageTextChanged, this, notify);
   connect(act_, &FlagEditor::valueChanged, this, notify);
   connect(affect_, &FlagEditor::valueChanged, this, notify);
+  connect(immunities_enable_, &QCheckBox::toggled, this, [this, notify](bool) {
+    updateResistUi();
+    notify();
+  });
+  connect(immune_, &FlagEditor::valueChanged, this, notify);
+  connect(m_immune_, &FlagEditor::valueChanged, this, notify);
+  connect(susc_, &FlagEditor::valueChanged, this, notify);
+  connect(resist_override_, &QCheckBox::toggled, this, [this, notify](bool checked) {
+    if(checked && !loading_) {
+      seedResistSpinsFromFlags();
+    }
+    updateResistUi();
+    notify();
+  });
+  for(QSpinBox* spin : resist_spins_) {
+    connect(spin, qOverload<int>(&QSpinBox::valueChanged), this, [notify](int) { notify(); });
+  }
   connect(letter_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, notify](int) {
     updateTypeDependentUi();
     notify();
@@ -1616,6 +1657,7 @@ MobEditor::MobEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   connect(mult_att_, &QLineEdit::textChanged, this, notify);
   connect(dam_dice_, &QLineEdit::textChanged, this, notify);
   updateTypeDependentUi();
+  updateResistUi();
   updateExpHint();
   updateDamageEstimate();
 }
@@ -1633,6 +1675,34 @@ void MobEditor::updateTypeDependentUi() {
     hit_bonus_label_->setEnabled(!is_s);
   }
   mult_att_->setEnabled(!is_n && !is_s);
+}
+
+void MobEditor::updateResistUi() {
+  const bool vectors_on = immunities_enable_->isChecked() && !resist_override_->isChecked();
+  immune_->setEnabled(vectors_on);
+  m_immune_->setEnabled(vectors_on);
+  susc_->setEnabled(vectors_on);
+  const bool numeric_on = resist_override_->isChecked();
+  for(QSpinBox* spin : resist_spins_) {
+    if(spin != nullptr) {
+      spin->setEnabled(numeric_on);
+    }
+  }
+}
+
+void MobEditor::seedResistSpinsFromFlags() {
+  eleutheria::Mobile probe;
+  probe.immune = static_cast<std::int64_t>(immune_->value());
+  probe.m_immune = static_cast<std::int64_t>(m_immune_->value());
+  probe.susc = static_cast<std::int64_t>(susc_->value());
+  eleutheria::mob_resist_values_from_bits(probe);
+  for(int i = 0; i < eleutheria::kMobResistCount; ++i) {
+    QSpinBox* spin = resist_spins_[static_cast<std::size_t>(i)];
+    if(spin != nullptr) {
+      const QSignalBlocker block(spin);
+      spin->setValue(probe.resist_values[static_cast<std::size_t>(i)]);
+    }
+  }
 }
 
 void MobEditor::updateExpHint() {
@@ -1810,6 +1880,8 @@ void MobEditor::load(const eleutheria::Mobile& mob) {
   const QSignalBlocker b5(immune_);
   const QSignalBlocker b6(m_immune_);
   const QSignalBlocker b7(susc_);
+  const QSignalBlocker b8(immunities_enable_);
+  const QSignalBlocker b9(resist_override_);
   set_num(vnum_, mob.vnum);
   name_->setStorageText(QString::fromStdString(mob.name));
   short_->setStorageText(QString::fromStdString(mob.short_descr));
@@ -1840,13 +1912,28 @@ void MobEditor::load(const eleutheria::Mobile& mob) {
   set_combo_value(position_, static_cast<int>(mob.position));
   set_combo_value(default_pos_, static_cast<int>(mob.default_pos));
   set_combo_value(sex_, static_cast<int>(mob.sex));
-  immunities_enable_->setChecked(mob.has_immunities);
+  immunities_enable_->setChecked(mob.has_immunities || mob.has_numeric_resist);
   immune_->setValue(static_cast<std::uint64_t>(mob.immune));
   m_immune_->setValue(static_cast<std::uint64_t>(mob.m_immune));
   susc_->setValue(static_cast<std::uint64_t>(mob.susc));
+  resist_override_->setChecked(mob.has_numeric_resist);
+  eleutheria::Mobile resist_view = mob;
+  if(!resist_view.has_numeric_resist) {
+    eleutheria::mob_resist_values_from_bits(resist_view);
+  } else {
+    eleutheria::clamp_mob_resist_values(resist_view);
+  }
+  for(int i = 0; i < eleutheria::kMobResistCount; ++i) {
+    QSpinBox* spin = resist_spins_[static_cast<std::size_t>(i)];
+    if(spin != nullptr) {
+      const QSignalBlocker block(spin);
+      spin->setValue(resist_view.resist_values[static_cast<std::size_t>(i)]);
+    }
+  }
   sounds_->setStorageText(QString::fromStdString(mob.sounds));
   distant_sounds_->setStorageText(QString::fromStdString(mob.distant_sounds));
   updateTypeDependentUi();
+  updateResistUi();
   updateExpHint();
   updateDamageEstimate();
 }
@@ -1894,10 +1981,21 @@ eleutheria::Mobile MobEditor::save(const eleutheria::Mobile* previous) const {
   mob.position = combo_value(position_);
   mob.default_pos = combo_value(default_pos_);
   mob.sex = combo_value(sex_);
-  mob.has_immunities = immunities_enable_->isChecked();
-  mob.immune = static_cast<std::int64_t>(immune_->value());
-  mob.m_immune = static_cast<std::int64_t>(m_immune_->value());
-  mob.susc = static_cast<std::int64_t>(susc_->value());
+  mob.has_numeric_resist = resist_override_->isChecked();
+  if(mob.has_numeric_resist) {
+    for(int i = 0; i < eleutheria::kMobResistCount; ++i) {
+      const QSpinBox* spin = resist_spins_[static_cast<std::size_t>(i)];
+      const int raw = spin != nullptr ? spin->value() : 0;
+      mob.resist_values[static_cast<std::size_t>(i)] = eleutheria::clamp_mob_resist_value(raw);
+    }
+    eleutheria::mob_resist_bits_from_values(mob);
+  } else {
+    mob.has_immunities = immunities_enable_->isChecked();
+    mob.immune = static_cast<std::int64_t>(immune_->value());
+    mob.m_immune = static_cast<std::int64_t>(m_immune_->value());
+    mob.susc = static_cast<std::int64_t>(susc_->value());
+    mob.resist_values = {};
+  }
   mob.sounds = sounds_->storageText().toStdString();
   mob.distant_sounds = distant_sounds_->storageText().toStdString();
   return mob;
@@ -1996,7 +2094,9 @@ ObjEditor::ObjEditor(const eleutheria::Catalog& catalog, QWidget* parent)
   auto* affect_layout = new QVBoxLayout(affect_page);
   affect_layout->addWidget(new QLabel(
       QStringLiteral("Affects (A): tipo APPLY e modificatore. "
-                     "Es. Ride % +5 sulla sella."),
+                     "Es. Ride % +5 sulla sella. "
+                     "RES_* (69-89) usano un valore -100..+100 e occupano uno slot. "
+                     "In lettura sono accettate anche le righe R TIPO VALORE."),
       affect_page));
   affects_ = new QTableWidget(eleutheria::kMaxObjAffect, 2, affect_page);
   affects_->setHorizontalHeaderLabels({QStringLiteral("Apply"), QStringLiteral("Modifier")});
@@ -2200,6 +2300,9 @@ eleutheria::GameObject ObjEditor::save(const eleutheria::GameObject* previous) c
     }
     if(loc == 0 && mod == 0) {
       continue;
+    }
+    if(loc >= 69 && loc <= 89) {
+      mod = eleutheria::clamp_mob_resist_value(mod);
     }
     obj.affects.push_back({loc, mod});
   }

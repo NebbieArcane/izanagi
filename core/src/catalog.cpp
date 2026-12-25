@@ -347,6 +347,27 @@ Catalog Catalog::nebbie_defaults() {
       V(67, "SKIP", "Skip (bitvector invariato)"),
       // Solo affect su char (editpool): bitvector=IMM_*, modifier=punti. Non tipico sugli .obj.
       V(68, "RESISTANCE", "Resistenza numerica (PG)"),
+      V(69, "RES_FIRE", "Res. fuoco (-100..+100)"),
+      V(70, "RES_COLD", "Res. freddo (-100..+100)"),
+      V(71, "RES_LIGHTNING", "Res. fulmine (-100..+100)"),
+      V(72, "RES_FORCE", "Res. forza (-100..+100)"),
+      V(73, "RES_BLUDGEONING", "Res. impatto (-100..+100)"),
+      V(74, "RES_PIERCING", "Res. punta (-100..+100)"),
+      V(75, "RES_SLASHING", "Res. taglio (-100..+100)"),
+      V(76, "RES_ACID", "Res. acido (-100..+100)"),
+      V(77, "RES_POISON", "Res. veleno (-100..+100)"),
+      V(78, "RES_NECROTIC", "Res. necrotico (-100..+100)"),
+      V(79, "RES_SLEEP", "Res. sonno (-100..+100)"),
+      V(80, "RES_CHARM", "Res. charme (-100..+100)"),
+      V(81, "RES_HOLD", "Res. paralisi (-100..+100)"),
+      V(82, "RES_NON_MAGIC", "Res. armi non magiche (-100..+100)"),
+      V(83, "RES_PLUS1", "Res. armi+1 (-100..+100)"),
+      V(84, "RES_PLUS2", "Res. armi+2 (-100..+100)"),
+      V(85, "RES_PLUS3", "Res. armi+3 (-100..+100)"),
+      V(86, "RES_PLUS4", "Res. armi+4 (-100..+100)"),
+      V(87, "RES_RADIANT", "Res. radiante (-100..+100)"),
+      V(88, "RES_PSYCHIC", "Res. psichico (-100..+100)"),
+      V(89, "RES_THUNDER", "Res. tuono (-100..+100)"),
   };
 
   c.genders_ = {

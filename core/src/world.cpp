@@ -8,7 +8,9 @@
 #include "eleutheria/workspace_index.hpp"
 
 #include <cctype>
+#include <ostream>
 #include <set>
+#include <string_view>
 #include <unordered_set>
 
 namespace eleutheria {
@@ -426,6 +428,141 @@ void preserve_flag_tokens(Mobile& edited, const Mobile& previous) {
   keep_token_if_same(edited.m_immune, edited.m_immune_token, previous.m_immune,
                      previous.m_immune_token);
   keep_token_if_same(edited.susc, edited.susc_token, previous.susc, previous.susc_token);
+}
+
+int clamp_mob_resist_value(int value) {
+  if(value < kMobResistMin) {
+    return kMobResistMin;
+  }
+  if(value > kMobResistMax) {
+    return kMobResistMax;
+  }
+  return value;
+}
+
+void clamp_mob_resist_values(Mobile& mob) {
+  for(int& value : mob.resist_values) {
+    value = clamp_mob_resist_value(value);
+  }
+}
+
+void mob_resist_values_from_bits(Mobile& mob) {
+  constexpr std::int64_t kWeaponPlusBits = (1LL << 14) | (1LL << 15) | (1LL << 16) | (1LL << 17);
+  for(int i = 0; i < kMobResistCount; ++i) {
+    const std::int64_t bit = 1LL << i;
+    if((mob.m_immune & bit) != 0) {
+      mob.resist_values[static_cast<std::size_t>(i)] = 100;
+    } else if((mob.immune & bit) != 0) {
+      mob.resist_values[static_cast<std::size_t>(i)] = ((bit & kWeaponPlusBits) != 0) ? 0 : 50;
+    } else if((mob.susc & bit) != 0) {
+      mob.resist_values[static_cast<std::size_t>(i)] = -100;
+    } else {
+      mob.resist_values[static_cast<std::size_t>(i)] = 0;
+    }
+  }
+}
+
+void mob_resist_bits_from_values(Mobile& mob) {
+  constexpr std::int64_t kWeaponPlusBits = (1LL << 14) | (1LL << 15) | (1LL << 16) | (1LL << 17);
+  clamp_mob_resist_values(mob);
+  mob.immune = 0;
+  mob.m_immune = 0;
+  mob.susc = 0;
+  mob.immune_token.clear();
+  mob.m_immune_token.clear();
+  mob.susc_token.clear();
+  for(int i = 0; i < kMobResistCount; ++i) {
+    const int value = mob.resist_values[static_cast<std::size_t>(i)];
+    const std::int64_t bit = 1LL << i;
+    if(value >= 100) {
+      mob.m_immune |= bit;
+    } else if(value >= 50 && (bit & kWeaponPlusBits) == 0) {
+      mob.immune |= bit;
+    } else if(value <= -50) {
+      mob.susc |= bit;
+    }
+  }
+  mob.has_immunities = true;
+}
+
+const char* resist_type_file_name(int index) {
+  static constexpr const char* kNames[kMobResistCount] = {
+      "FIRE",     "COLD",   "LIGHTNING", "FORCE",    "BLUDGEONING", "PIERCING",
+      "SLASHING", "ACID",   "POISON",    "NECROTIC", "SLEEP",       "CHARM",
+      "HOLD",     "NON-MAGIC", "+1",     "+2",       "+3",          "+4",
+      "RADIANT",  "PSYCHIC", "THUNDER"};
+  if(index < 0 || index >= kMobResistCount) {
+    return nullptr;
+  }
+  return kNames[index];
+}
+
+int lookup_resist_type_index(std::string_view token) {
+  if(token.empty()) {
+    return -1;
+  }
+  auto eq_ci = [](std::string_view a, std::string_view b) {
+    if(a.size() != b.size()) {
+      return false;
+    }
+    for(std::size_t i = 0; i < a.size(); ++i) {
+      const unsigned char ca = static_cast<unsigned char>(a[i]);
+      const unsigned char cb = static_cast<unsigned char>(b[i]);
+      if(std::toupper(ca) != std::toupper(cb)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  for(int i = 0; i < kMobResistCount; ++i) {
+    if(eq_ci(token, resist_type_file_name(i))) {
+      return i;
+    }
+  }
+  if(eq_ci(token, "ELEC") || eq_ci(token, "ELECTRICITY")) {
+    return 2;
+  }
+  if(eq_ci(token, "ENERGY")) {
+    return 3;
+  }
+  if(eq_ci(token, "BLUNT")) {
+    return 4;
+  }
+  if(eq_ci(token, "PIERCE")) {
+    return 5;
+  }
+  if(eq_ci(token, "SLASH")) {
+    return 6;
+  }
+  if(eq_ci(token, "DRAIN")) {
+    return 9;
+  }
+  if(eq_ci(token, "NONMAG")) {
+    return 13;
+  }
+  return -1;
+}
+
+void write_mob_resistance_overrides(std::ostream& out, const Mobile& mob) {
+  if(!mob.has_numeric_resist) {
+    return;
+  }
+  Mobile view = mob;
+  clamp_mob_resist_values(view);
+  Mobile bits = view;
+  mob_resist_bits_from_values(bits);
+  Mobile rebuilt;
+  rebuilt.immune = bits.immune;
+  rebuilt.m_immune = bits.m_immune;
+  rebuilt.susc = bits.susc;
+  mob_resist_values_from_bits(rebuilt);
+  for(int i = 0; i < kMobResistCount; ++i) {
+    const int value = view.resist_values[static_cast<std::size_t>(i)];
+    if(value == rebuilt.resist_values[static_cast<std::size_t>(i)]) {
+      continue;
+    }
+    out << "R " << resist_type_file_name(i) << ' ' << value << '\n';
+  }
 }
 
 void preserve_flag_tokens(GameObject& edited, const GameObject& previous) {
