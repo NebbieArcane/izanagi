@@ -150,6 +150,12 @@ Room parse_one_room_v2(TokenReader& r, std::int64_t vnum, std::vector<std::strin
       room.bright_night = r.read_tilde_string();
       room.bright_day = r.read_tilde_string();
     } else if(kind == 'S') {
+      // File salvati senza a capo finale: "S#8200". Rimetti il #vnum.
+      if(tag.size() > 1) {
+        for(std::size_t i = tag.size(); i-- > 1;) {
+          r.unget(tag[i]);
+        }
+      }
       break;
     } else if(kind == 'C') {
       r.skip_line();

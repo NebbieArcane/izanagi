@@ -272,6 +272,14 @@ std::string build_preserved_hash_file(
   std::unordered_set<std::int64_t> living(living_vnums_sorted.begin(), living_vnums_sorted.end());
   std::unordered_set<std::int64_t> emitted;
 
+  auto append_block = [&](const std::string& block) {
+    const std::string so_far = body.str();
+    if(!so_far.empty() && so_far.back() != '\n' && !block.empty()) {
+      body << '\n';
+    }
+    body << block;
+  };
+
   for(const std::int64_t vnum : sources.order) {
     if(!living.count(vnum)) {
       continue;
@@ -281,13 +289,13 @@ std::string build_preserved_hash_file(
     if(!dirty) {
       const auto it = sources.blocks.find(vnum);
       if(it != sources.blocks.end()) {
-        body << it->second;
+        append_block(it->second);
         continue;
       }
     }
     const auto fit = formatted_dirty_or_new.find(vnum);
     if(fit != formatted_dirty_or_new.end()) {
-      body << fit->second;
+      append_block(fit->second);
     }
   }
 
@@ -297,7 +305,7 @@ std::string build_preserved_hash_file(
     }
     const auto fit = formatted_dirty_or_new.find(vnum);
     if(fit != formatted_dirty_or_new.end()) {
-      body << fit->second;
+      append_block(fit->second);
     }
   }
 

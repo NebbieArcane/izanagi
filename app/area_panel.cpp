@@ -816,6 +816,12 @@ void AreaPanel::addRoom() {
   room.description = "Descrizione.\n";
   area_.rooms[vnum] = room;
   area_.dirty_rooms.insert(vnum);
+  for(auto& [num, zone] : area_.zones) {
+    if(vnum > zone.top) {
+      zone.top = static_cast<int>(vnum);
+      area_.dirty_zones.insert(num);
+    }
+  }
   current_room_ = vnum;
   markDirty();
   refreshLists();
