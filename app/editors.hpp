@@ -245,6 +245,9 @@ class ZoneEditor : public QWidget {
   void load(const eleutheria::Zone& zone);
   eleutheria::Zone save() const;
   void clear();
+  void addCommand();
+  void removeSelectedCommand();
+  void moveSelectedCommand(int delta);
 
  signals:
   void edited();
@@ -275,6 +278,7 @@ class SpeEditor : public QWidget {
 
  private:
   void addRow();
+  void moveSelected(int delta);
   void browseVnumForSelected();
   void removeSelected();
 

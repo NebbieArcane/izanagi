@@ -1194,7 +1194,12 @@ void RoomEditor::addMobReset() {
   cmd.arg3 = loaded_vnum_;
   cmd.arg4 = limits->arg4;
   cmd.comment = makeResetCommentM(*mob_vnum, loaded_vnum_);
-  zone->commands.push_back(cmd);
+  if(const auto selected = selectedResetIndex()) {
+    const auto at = *selected + 1;
+    zone->commands.insert(zone->commands.begin() + static_cast<std::ptrdiff_t>(at), cmd);
+  } else {
+    zone->commands.push_back(cmd);
+  }
   emit areaResetsChanged();
   emit edited();
   rebuildSummary();
@@ -1227,7 +1232,12 @@ void RoomEditor::addObjectReset() {
   cmd.arg3 = loaded_vnum_;
   cmd.arg4 = limits->arg4;
   cmd.comment = makeResetCommentO(*obj_vnum, loaded_vnum_);
-  zone->commands.push_back(cmd);
+  if(const auto selected = selectedResetIndex()) {
+    const auto at = *selected + 1;
+    zone->commands.insert(zone->commands.begin() + static_cast<std::ptrdiff_t>(at), cmd);
+  } else {
+    zone->commands.push_back(cmd);
+  }
   emit areaResetsChanged();
   emit edited();
   rebuildSummary();
@@ -2342,7 +2352,23 @@ ZoneEditor::ZoneEditor(QWidget* parent) : QWidget(parent) {
        QStringLiteral("Max stanza"), QStringLiteral("Commento")});
   commands_->horizontalHeader()->setStretchLastSection(true);
   commands_->verticalHeader()->setVisible(false);
+  commands_->setSelectionBehavior(QAbstractItemView::SelectRows);
   root->addWidget(commands_);
+  auto* zone_btns = new QHBoxLayout();
+  auto* add_cmd = new QPushButton(QStringLiteral("Aggiungi"), this);
+  auto* remove_cmd = new QPushButton(QStringLiteral("Rimuovi"), this);
+  auto* up_cmd = new QPushButton(QStringLiteral("Su"), this);
+  auto* down_cmd = new QPushButton(QStringLiteral("Giu"), this);
+  zone_btns->addWidget(add_cmd);
+  zone_btns->addWidget(remove_cmd);
+  zone_btns->addWidget(up_cmd);
+  zone_btns->addWidget(down_cmd);
+  zone_btns->addStretch();
+  root->addLayout(zone_btns);
+  connect(add_cmd, &QPushButton::clicked, this, &ZoneEditor::addCommand);
+  connect(remove_cmd, &QPushButton::clicked, this, &ZoneEditor::removeSelectedCommand);
+  connect(up_cmd, &QPushButton::clicked, this, [this]() { moveSelectedCommand(-1); });
+  connect(down_cmd, &QPushButton::clicked, this, [this]() { moveSelectedCommand(1); });
   auto notify = [this]() {
     if(loading_) {
       return;
@@ -2386,6 +2412,62 @@ void ZoneEditor::load(const eleutheria::Zone& zone) {
     commands_->setItem(row, 4, new QTableWidgetItem(QString::number(cmd.arg3)));
     commands_->setItem(row, 5, new QTableWidgetItem(QString::number(cmd.arg4)));
     commands_->setItem(row, 6, new QTableWidgetItem(QString::fromStdString(cmd.comment)));
+  }
+}
+
+namespace {
+
+void swap_table_rows(QTableWidget* table, int a, int b) {
+  if(table == nullptr || a < 0 || b < 0 || a >= table->rowCount() || b >= table->rowCount() ||
+     a == b) {
+    return;
+  }
+  for(int c = 0; c < table->columnCount(); ++c) {
+    QTableWidgetItem* left = table->takeItem(a, c);
+    QTableWidgetItem* right = table->takeItem(b, c);
+    table->setItem(a, c, right);
+    table->setItem(b, c, left);
+  }
+}
+
+}  // namespace
+
+void ZoneEditor::addCommand() {
+  const int selected = commands_->currentRow();
+  const int row = selected >= 0 ? selected + 1 : commands_->rowCount();
+  commands_->insertRow(row);
+  commands_->setItem(row, 0, new QTableWidgetItem(QStringLiteral("M")));
+  for(int c = 1; c < 6; ++c) {
+    commands_->setItem(row, c, new QTableWidgetItem(QStringLiteral("0")));
+  }
+  commands_->setItem(row, 6, new QTableWidgetItem);
+  commands_->setCurrentCell(row, 0);
+  if(!loading_) {
+    emit edited();
+  }
+}
+
+void ZoneEditor::removeSelectedCommand() {
+  const int row = commands_->currentRow();
+  if(row < 0) {
+    return;
+  }
+  commands_->removeRow(row);
+  if(!loading_) {
+    emit edited();
+  }
+}
+
+void ZoneEditor::moveSelectedCommand(int delta) {
+  const int row = commands_->currentRow();
+  const int dest = row + delta;
+  if(row < 0 || dest < 0 || dest >= commands_->rowCount()) {
+    return;
+  }
+  swap_table_rows(commands_, row, dest);
+  commands_->setCurrentCell(dest, 0);
+  if(!loading_) {
+    emit edited();
   }
 }
 
@@ -2450,10 +2532,16 @@ SpeEditor::SpeEditor(QWidget* parent) : QWidget(parent) {
   remove_btn_ = new QPushButton(QStringLiteral("Rimuovi"), this);
   btns->addWidget(add_btn_);
   btns->addWidget(browse_btn_);
+  auto* up_btn = new QPushButton(QStringLiteral("Su"), this);
+  auto* down_btn = new QPushButton(QStringLiteral("Giu"), this);
   btns->addWidget(remove_btn_);
+  btns->addWidget(up_btn);
+  btns->addWidget(down_btn);
   btns->addStretch();
   root->addLayout(btns);
   connect(add_btn_, &QPushButton::clicked, this, &SpeEditor::addRow);
+  connect(up_btn, &QPushButton::clicked, this, [this]() { moveSelected(-1); });
+  connect(down_btn, &QPushButton::clicked, this, [this]() { moveSelected(1); });
   connect(browse_btn_, &QPushButton::clicked, this, &SpeEditor::browseVnumForSelected);
   connect(remove_btn_, &QPushButton::clicked, this, &SpeEditor::removeSelected);
   connect(table_, &QTableWidget::itemChanged, this, [this]() { emit edited(); });
@@ -2567,12 +2655,27 @@ std::vector<eleutheria::SpecialAssignment> SpeEditor::save() const {
 }
 
 void SpeEditor::addRow() {
-  const int row = table_->rowCount();
+  const int selected = table_->currentRow();
+  const int row = selected >= 0 ? selected + 1 : table_->rowCount();
   table_->insertRow(row);
   table_->setItem(row, 0, new QTableWidgetItem(QStringLiteral("M")));
   table_->setItem(row, 1, new QTableWidgetItem(QStringLiteral("0")));
   table_->setItem(row, 2, new QTableWidgetItem(QStringLiteral("NomeSpecial")));
   table_->setItem(row, 3, new QTableWidgetItem);
+  table_->setCurrentCell(row, 0);
+  if(!loading_) {
+    emit edited();
+  }
+}
+
+void SpeEditor::moveSelected(int delta) {
+  const int row = table_->currentRow();
+  const int dest = row + delta;
+  if(row < 0 || dest < 0 || dest >= table_->rowCount()) {
+    return;
+  }
+  swap_table_rows(table_, row, dest);
+  table_->setCurrentCell(dest, 0);
   if(!loading_) {
     emit edited();
   }
