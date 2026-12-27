@@ -509,7 +509,7 @@ QDockWidget* MainWindow::buildWorkspaceDock() {
   workspace_table_->setSortingEnabled(true);
   workspace_table_->setContextMenuPolicy(Qt::CustomContextMenu);
   auto* header = workspace_table_->header();
-  header->setStretchLastSection(true);
+  header->setStretchLastSection(false);
   header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   header->setSectionsMovable(true);
   header->setSectionsClickable(true);
@@ -684,6 +684,7 @@ void MainWindow::restoreWorkspaceTableState() {
   // Allinea di nuovo a sinistra: restoreState puo' ripristinare allineamenti vecchi
   workspace_table_->header()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   workspace_table_->header()->setSectionsMovable(true);
+  workspace_table_->header()->setStretchLastSection(false);
 }
 
 void MainWindow::refreshWorkspaceList() {
@@ -724,6 +725,7 @@ void MainWindow::refreshWorkspaceList() {
       g->setBackground(c, QBrush(group_bg));
     }
     g->setFirstColumnSpanned(true);
+    g->setTextAlignment(0, Qt::AlignLeft | Qt::AlignVCenter);
     return g;
   };
 
@@ -757,13 +759,11 @@ void MainWindow::refreshWorkspaceList() {
     item->setData(0, ws_tree::FolderRole, folder);
     item->setData(0, ws_tree::ProjectRole, project);
     item->setFlags((item->flags() | Qt::ItemIsDragEnabled) & ~Qt::ItemIsDropEnabled);
-    auto set = [&](int col, const QString& text, const QVariant& sort, bool right = false) {
+    auto set = [&](int col, const QString& text, const QVariant& sort) {
       item->setText(col, text);
       item->setData(col, ws_tree::SortRole, sort);
       item->setToolTip(col, QDir::toNativeSeparators(path));
-      if(right) {
-        item->setTextAlignment(col, Qt::AlignRight | Qt::AlignVCenter);
-      }
+      item->setTextAlignment(col, Qt::AlignLeft | Qt::AlignVCenter);
     };
     set(0, folder, folder.toLower());
     if(area.zone_name.empty() && area.zone_num <= 0) {
@@ -777,13 +777,13 @@ void MainWindow::refreshWorkspaceList() {
     }
     set(2, author, author.toLower());
     set(3, area.zone_num > 0 ? QString::number(area.zone_num) : QString(),
-        static_cast<qlonglong>(area.zone_num), true);
+        static_cast<qlonglong>(area.zone_num));
     set(4, area.top_vnum > 0 ? QString::number(area.top_vnum) : QString(),
-        static_cast<qlonglong>(area.top_vnum), true);
+        static_cast<qlonglong>(area.top_vnum));
     const int counts[] = {area.room_count, area.mob_count, area.obj_count};
     for(int c = 0; c < 3; ++c) {
       set(5 + c, counts[c] >= 0 ? QString::number(counts[c]) : QString(),
-          static_cast<qlonglong>(counts[c]), true);
+          static_cast<qlonglong>(counts[c]));
     }
     if(selected.contains(folder)) {
       item->setSelected(true);
